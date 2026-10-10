@@ -24,7 +24,10 @@ class Maintenance implements Runnable {
 
     static void maintain(final SQLiteConnection samplesConn, final SQLiteConnection attestationConn,
             final long now) throws SQLiteException {
-        samplesConn.exec("VACUUM");
+        // DiamaneOS keeps no samples database: the Maintenance thread passes none.
+        if (samplesConn != null) {
+            samplesConn.exec("VACUUM");
+        }
 
         try (final SQLiteStatement deleteExpiredSessions =
                 attestationConn.prepare("DELETE FROM Sessions WHERE expiryTime < ?")) {
@@ -72,14 +75,13 @@ class Maintenance implements Runnable {
 
     @Override
     public void run() {
-        try (final SQLiteConnection samplesConn = AttestationServer.open(AttestationServer.SAMPLES_DATABASE);
-                final SQLiteConnection attestationConn = AttestationServer.open(AttestationServer.ATTESTATION_DATABASE)) {
+        try (final SQLiteConnection attestationConn = AttestationServer.open(AttestationServer.ATTESTATION_DATABASE)) {
             Thread.sleep(INITIAL_WAIT_MS);
             while (true) {
                 logger.info("maintenance started");
 
                 try {
-                    maintain(samplesConn, attestationConn, System.currentTimeMillis());
+                    maintain(null, attestationConn, System.currentTimeMillis());
                 } catch (final SQLiteException e) {
                     logger.log(Level.WARNING, "database error", e);
                 }

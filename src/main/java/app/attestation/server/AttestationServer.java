@@ -68,6 +68,7 @@ import static app.attestation.server.AttestationProtocol.fingerprintsStock;
 import static app.attestation.server.AttestationProtocol.fingerprintsStrongBoxNonStock;
 import static app.attestation.server.AttestationProtocol.fingerprintsStrongBoxStock;
 import static app.attestation.server.SyslogLevel.ALERT;
+import static app.attestation.server.SyslogLevel.CRIT;
 import static org.sqlite.jni.capi.CApi.SQLITE_CONSTRAINT_FOREIGNKEY;
 import static org.sqlite.jni.capi.CApi.SQLITE_CONSTRAINT_UNIQUE;
 
@@ -88,7 +89,7 @@ class AttestationServer {
     private static final int HISTORY_PER_PAGE = 20;
     private static final long MMAP_SIZE = 1024 * 1024 * 1024;
 
-    static final String DOMAIN = "attestation.app";
+    static final String DOMAIN = "attestation.diamaneos.de";
     private static final String ORIGIN = "https://" + DOMAIN;
 
     private static final long POST_START_DELAY_MS = 1000;
@@ -233,7 +234,7 @@ class AttestationServer {
                 pinnedVendorPatchLevel INTEGER,
                 pinnedBootPatchLevel INTEGER,
                 pinnedAppVersion INTEGER NOT NULL,
-                pinnedAppVariant INTEGER NOT NULL CHECK (pinnedAppVariant in (0, 1, 2)),
+                pinnedAppVariant INTEGER NOT NULL CHECK (pinnedAppVariant in (0, 1, 2, 3)),
                 pinnedSecurityLevel INTEGER NOT NULL,
                 userProfileSecure INTEGER NOT NULL CHECK (userProfileSecure in (0, 1)),
                 enrolledBiometrics INTEGER NOT NULL CHECK (enrolledBiometrics in (0, 1)),
@@ -307,7 +308,7 @@ class AttestationServer {
             try (final SQLiteStatement selectCreated = conn.prepare(
                     "SELECT 1 FROM sqlite_master WHERE type='table' AND name='Configuration'")) {
                 if (!selectCreated.step()) {
-                    conn.exec("PRAGMA user_version = 16");
+                    conn.exec("PRAGMA user_version = 17");
                 }
             }
 
@@ -322,6 +323,147 @@ class AttestationServer {
                 System.exit(1);
             }
 
+            int targetUserVersion;
+
+            // Preserve a distinct GrapheneOS release-signer pairing variant.
+            targetUserVersion = 17;
+            if (userVersion < targetUserVersion) {
+                conn.exec("PRAGMA foreign_keys = OFF");
+                conn.exec("BEGIN IMMEDIATE TRANSACTION");
+
+                conn.exec("ALTER TABLE Devices RENAME TO OldDevices");
+                conn.exec("ALTER TABLE Attestations RENAME TO OldAttestations");
+
+                conn.exec(CREATE_ATTESTATION_TABLES);
+
+                conn.exec("""
+                        INSERT INTO Devices (
+                            fingerprint,
+                            pinnedCertificates,
+                            attestKey,
+                            pinnedVerifiedBootKey,
+                            verifiedBootHash,
+                            pinnedOsVersion,
+                            pinnedOsPatchLevel,
+                            pinnedVendorPatchLevel,
+                            pinnedBootPatchLevel,
+                            pinnedAppVersion,
+                            pinnedAppVariant,
+                            pinnedSecurityLevel,
+                            userProfileSecure,
+                            enrolledBiometrics,
+                            accessibility,
+                            deviceAdmin,
+                            adbEnabled,
+                            addUsersWhenLocked,
+                            oemUnlockAllowed,
+                            systemUser,
+                            autoRebootSeconds,
+                            portSecurityMode,
+                            userCount,
+                            oemUnlockAllowed2,
+                            verifiedTimeFirst,
+                            verifiedTimeLast,
+                            expiredTimeLast,
+                            failureTimeLast,
+                            failureAlertTime,
+                            userId,
+                            deletionTime)
+                        SELECT
+                            fingerprint,
+                            pinnedCertificates,
+                            attestKey,
+                            pinnedVerifiedBootKey,
+                            verifiedBootHash,
+                            pinnedOsVersion,
+                            pinnedOsPatchLevel,
+                            pinnedVendorPatchLevel,
+                            pinnedBootPatchLevel,
+                            pinnedAppVersion,
+                            pinnedAppVariant,
+                            pinnedSecurityLevel,
+                            userProfileSecure,
+                            enrolledBiometrics,
+                            accessibility,
+                            deviceAdmin,
+                            adbEnabled,
+                            addUsersWhenLocked,
+                            oemUnlockAllowed,
+                            systemUser,
+                            autoRebootSeconds,
+                            portSecurityMode,
+                            userCount,
+                            oemUnlockAllowed2,
+                            verifiedTimeFirst,
+                            verifiedTimeLast,
+                            expiredTimeLast,
+                            failureTimeLast,
+                            failureAlertTime,
+                            userId,
+                            deletionTime
+                        FROM OldDevices""");
+
+                conn.exec("""
+                        INSERT INTO Attestations (
+                            id,
+                            fingerprint,
+                            time,
+                            strong,
+                            osVersion,
+                            osPatchLevel,
+                            vendorPatchLevel,
+                            bootPatchLevel,
+                            verifiedBootHash,
+                            appVersion,
+                            userProfileSecure,
+                            enrolledBiometrics,
+                            accessibility,
+                            deviceAdmin,
+                            adbEnabled,
+                            addUsersWhenLocked,
+                            oemUnlockAllowed,
+                            systemUser,
+                            autoRebootSeconds,
+                            portSecurityMode,
+                            userCount,
+                            oemUnlockAllowed2
+                        ) SELECT
+                            id,
+                            fingerprint,
+                            time,
+                            strong,
+                            osVersion,
+                            osPatchLevel,
+                            vendorPatchLevel,
+                            bootPatchLevel,
+                            verifiedBootHash,
+                            appVersion,
+                            userProfileSecure,
+                            enrolledBiometrics,
+                            accessibility,
+                            deviceAdmin,
+                            adbEnabled,
+                            addUsersWhenLocked,
+                            oemUnlockAllowed,
+                            systemUser,
+                            autoRebootSeconds,
+                            portSecurityMode,
+                            userCount,
+                            oemUnlockAllowed2
+                        FROM OldAttestations""");
+
+                conn.exec("DROP TABLE OldDevices");
+                conn.exec("DROP TABLE OldAttestations");
+
+                conn.exec(CREATE_ATTESTATION_INDICES);
+                conn.exec("PRAGMA user_version = " + targetUserVersion);
+                conn.exec("COMMIT TRANSACTION");
+                userVersion = targetUserVersion;
+                conn.exec("PRAGMA foreign_keys = ON");
+                logger.info("Migrated to schema version: " + userVersion);
+            }
+
+
             logger.info("Finished database setup for " + database);
         }
     }
@@ -330,12 +472,14 @@ class AttestationServer {
         Thread.currentThread().setName("Main");
 
         Logger.getLogger("app.attestation").setUseParentHandlers(false);
+        // Request/account diagnostics must not persist identifiers in production.
+        Logger.getLogger("app.attestation").setLevel(CRIT);
         final ConsoleHandler handler = new ConsoleHandler();
+        handler.setLevel(CRIT);
         handler.setFormatter(new JournaldFormatter());
         Logger.getLogger("app.attestation").addHandler(handler);
 
         try {
-            setupSamplesDatabase(SAMPLES_DATABASE);
             setupAttestationDatabase(ATTESTATION_DATABASE);
             SQLiteConnection.uncacheThread();
         } catch (final SQLiteException | LinkageError e) {
@@ -367,7 +511,6 @@ class AttestationServer {
             server.createContext("/api/attestation-history.json", new AttestationHistoryHandler());
             server.createContext("/auditor/challenge", new ChallengeHandler());
             server.createContext("/auditor/verify", new VerifyHandler());
-            server.createContext("/auditor/submit", new SubmitHandler());
             server.setExecutor(executor);
             server.start();
         } catch (final IOException e) {

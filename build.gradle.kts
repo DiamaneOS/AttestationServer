@@ -224,3 +224,26 @@ val copyJavaDeps = tasks.register<Copy>("copyJavaDeps") {
 tasks.build {
     dependsOn(copyJavaDeps)
 }
+
+val policyTests = sourceSets.create("policyTest")
+policyTests.compileClasspath += sourceSets.main.get().output
+policyTests.runtimeClasspath += sourceSets.main.get().output
+configurations[policyTests.implementationConfigurationName].extendsFrom(configurations.implementation.get())
+configurations[policyTests.runtimeOnlyConfigurationName].extendsFrom(configurations.runtimeOnly.get())
+
+val diamaneOSPolicyTest = tasks.register<JavaExec>("diamaneOSPolicyTest") {
+    dependsOn(tasks.named(policyTests.classesTaskName), checkSqliteJniGlibc)
+    classpath = policyTests.runtimeClasspath
+    mainClass.set("app.attestation.server.DiamaneOSPolicyTest")
+    javaLauncher.set(javaToolchains.launcherFor {
+        languageVersion.set(JavaLanguageVersion.of(25))
+    })
+    jvmArgs("--enable-native-access=ALL-UNNAMED")
+    jvmArgumentProviders.add(objects.newInstance<JavaLibraryPath>().apply {
+        library.fileProvider(compileSqliteJni.map { it.outputs.files.singleFile })
+    })
+}
+
+tasks.check {
+    dependsOn(diamaneOSPolicyTest)
+}

@@ -135,7 +135,7 @@ class AlertDispatcherTest {
         for (final Message message : dispatcher.sent) {
             final InternetAddress from = (InternetAddress) message.getFrom()[0];
             assertEquals(FROM, from.getAddress());
-            assertEquals("Attestation Service", from.getPersonal());
+            assertEquals("DiamaneOS Attestation", from.getPersonal());
             assertEquals("Devices failed to provide valid attestations within 48 hours", message.getSubject());
             final String text = (String) message.getContent();
             assertTrue(text.startsWith("This is an alert for the account 'Alice'.\n\n"), text);
