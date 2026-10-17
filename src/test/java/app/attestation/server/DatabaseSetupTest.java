@@ -25,7 +25,7 @@ class DatabaseSetupTest {
     @Test
     void freshAttestationDatabase() throws Exception {
         try (final SQLiteConnection conn = TestDatabases.attestation(dir)) {
-            assertEquals(17, queryLong(conn, "PRAGMA user_version"));
+            assertEquals(18, queryLong(conn, "PRAGMA user_version"));
             assertEquals(List.of("Accounts", "Attestations", "Configuration", "Devices", "EmailAddresses", "Sessions",
                     "sqlite_sequence"), queryStrings(conn, "SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name"));
             assertEquals(List.of("Accounts_loginTime", "Attestations_fingerprint_id", "Devices_deletionTime",
@@ -55,7 +55,7 @@ class DatabaseSetupTest {
         try (final SQLiteConnection conn = TestDatabases.attestation(dir);
                 final SQLiteConnection samples = TestDatabases.samples(dir)) {
             assertEquals(schema, schema(conn));
-            assertEquals(17, queryLong(conn, "PRAGMA user_version"));
+            assertEquals(18, queryLong(conn, "PRAGMA user_version"));
             assertEquals("value", queryString(conn, "SELECT value FROM Configuration WHERE key = 'key'"));
             samples.exec("INSERT INTO Samples VALUES (x'00', 1)");
         }

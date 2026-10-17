@@ -244,6 +244,27 @@ val diamaneOSPolicyTest = tasks.register<JavaExec>("diamaneOSPolicyTest") {
     })
 }
 
+// Uses the SQLite JNI library the build compiles, as the unit tests do.
+val profile2Test = tasks.register<JavaExec>("profile2Test") {
+    dependsOn(tasks.named(policyTests.classesTaskName), checkSqliteJniGlibc)
+    classpath = policyTests.runtimeClasspath
+    mainClass.set("app.attestation.server.Profile2Test")
+    javaLauncher.set(javaToolchains.launcherFor {
+        languageVersion.set(JavaLanguageVersion.of(25))
+    })
+    val dir = layout.buildDirectory.dir("profile2Test").get().asFile
+    workingDir = dir
+    jvmArgs("--enable-native-access=ALL-UNNAMED")
+    jvmArgumentProviders.add(objects.newInstance<JavaLibraryPath>().apply {
+        library.fileProvider(compileSqliteJni.map { it.outputs.files.singleFile })
+    })
+    doFirst {
+        dir.deleteRecursively()
+        dir.mkdirs()
+    }
+}
+
 tasks.check {
     dependsOn(diamaneOSPolicyTest)
+    dependsOn(profile2Test)
 }

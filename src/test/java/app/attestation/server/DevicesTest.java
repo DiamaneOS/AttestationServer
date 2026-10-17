@@ -107,6 +107,8 @@ class DevicesTest {
                 .add("verifiedBootKey", PIXEL_6_GRAPHENEOS)
                 .add("osName", "GrapheneOS")
                 .add("name", "Google Pixel 6")
+                .add("trustProfile", 1)
+                .add("pending", false)
                 .add("verifiedBootHash", hex(bytes(0x6b)))
                 .add("pinnedOsVersion", 160_000)
                 .add("pinnedOsPatchLevel", 202_510)

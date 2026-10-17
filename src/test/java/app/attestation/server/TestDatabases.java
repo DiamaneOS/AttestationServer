@@ -72,7 +72,10 @@ final class TestDatabases {
                 "systemUser", 1, "autoRebootSeconds", 3_600, "portSecurityMode", 1, "userCount", 2,
                 "oemUnlockAllowed2", 0, "verifiedTimeFirst", verifiedTime, "verifiedTimeLast", verifiedTime,
                 "expiredTimeLast", null, "failureTimeLast", null, "failureAlertTime", null, "userId", userId,
-                "deletionTime", null);
+                "deletionTime", null,
+                // DiamaneOS: trust profile 2 and device lifecycle columns, at their defaults.
+                "trustProfile", 1, "reviewFlags", null, "failureReason", null, "retiredTime", null,
+                "retireSuggestedTime", null, "pending", 0, "pendingNoticeTime", null, "failureAlertReason", null);
     }
 
     static Map<String, Object> attestation(final byte[] fingerprint, final long time) {

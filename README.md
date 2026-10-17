@@ -17,7 +17,7 @@ sqlite.org for the first build. The build fails if the library needs a newer gli
 server's. `build/libs` then holds the jar, its dependencies and `libsqlite3-jni.so`, which the
 service loads from its deploy directory.
 
-The build checks include `diamaneOSPolicyTest`. Dependencies are authenticated through [gradle/verification-metadata.xml](gradle/verification-metadata.xml).
+The build checks include `diamaneOSPolicyTest` and `profile2Test`. Dependencies are authenticated through [gradle/verification-metadata.xml](gradle/verification-metadata.xml).
 
 ## Deployment
 
@@ -31,8 +31,9 @@ SMTP configuration is stored in the database. Remote delivery uses SMTP over TLS
 
 The pairing QR code contains `<domain> <userId> <subscribeKey> <verifyInterval>`. Treat the subscription key as opaque data.
 
-- `POST /auditor/challenge` returns a single-use challenge.
+- `POST /auditor/challenge` returns a single-use challenge. With `Authorization: Auditor <userId> <subscribeKey>` the challenge is bound to that account, a limited number per hour.
 - `POST /auditor/verify` verifies the attestation and returns its verification interval.
 - Unpaired verification uses `Authorization: Auditor <userId> <subscribeKey>`. Paired verification uses `Authorization: Auditor <userId>`.
+- `GET /releases.json` returns the signed release list this server accepted.
 
 Trust requirements and source provenance are described in [DOWNSTREAM.md](DOWNSTREAM.md).
