@@ -108,6 +108,7 @@ class DevicesTest {
                 .add("osName", "GrapheneOS")
                 .add("name", "Google Pixel 6")
                 .add("trustProfile", 1)
+                .add("retireSuggested", false)
                 .add("pending", false)
                 .add("verifiedBootHash", hex(bytes(0x6b)))
                 .add("pinnedOsVersion", 160_000)

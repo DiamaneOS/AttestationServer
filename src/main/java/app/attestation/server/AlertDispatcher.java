@@ -115,6 +115,66 @@ class AlertDispatcher implements Runnable {
         }
     }
 
+    // Asks once per device whether a phone that stopped checking in was reset, after a newer device
+    // joined the same account. Retiring stays an explicit choice in the web interface.
+    private void sendRetireSuggestions(final SQLiteConnection conn, final Session session, final String emailFrom,
+            final long now, final SQLiteStatement selectEmails) throws SQLiteException {
+        final java.util.LinkedHashMap<Long, String> usernames = new java.util.LinkedHashMap<>();
+        final java.util.LinkedHashMap<Long, StringBuilder> devices = new java.util.LinkedHashMap<>();
+        final ArrayList<byte[]> fingerprints = new ArrayList<>();
+        try (final SQLiteStatement selectRetireSuggestions = conn.prepare("""
+                SELECT Devices.userId, username, fingerprint, trustProfile FROM Devices
+                INNER JOIN Accounts ON Accounts.userId = Devices.userId
+                WHERE retireSuggestedTime IS NULL AND\s""" + AttestationServer.RETIRE_SUGGESTED)) {
+            selectRetireSuggestions.bind(1, now);
+            while (selectRetireSuggestions.step()) {
+                final long userId = selectRetireSuggestions.columnLong(0);
+                usernames.put(userId, selectRetireSuggestions.columnString(1));
+                final byte[] fingerprint = selectRetireSuggestions.columnBlob(2);
+                fingerprints.add(fingerprint);
+                appendFingerprint(devices.computeIfAbsent(userId, k -> new StringBuilder()), fingerprint,
+                        selectRetireSuggestions.columnInt(3));
+            }
+        }
+
+        for (final var entry : devices.entrySet()) {
+            final ArrayList<String> addresses = new ArrayList<>();
+            selectEmails.bind(1, entry.getKey());
+            while (selectEmails.step()) {
+                addresses.add(selectEmails.columnString(0));
+            }
+            selectEmails.reset();
+            for (final String address : addresses) {
+                try {
+                    final Message message = new MimeMessage(session);
+                    message.setFrom(new InternetAddress(emailFrom, EMAIL_DISPLAY_NAME));
+                    message.setRecipients(Message.RecipientType.TO, InternetAddress.parse(address));
+                    message.setSubject("Was the old phone reset?");
+                    message.setText("This is a message for the account '" + usernames.get(entry.getKey()) + "'.\n\n" +
+                            "A new device started checking in after these devices stopped:\n\n" +
+                            entry.getValue() + "\nWas the old phone reset? Retire it.\n\n" +
+                            "Log in to https://" + AttestationServer.DOMAIN + "/ and select Retire on the old device. " +
+                            "It stops raising alerts, and its record and history are kept until 90 days after its last successful check.\n\n" +
+                            "If you do not want to receive these emails and cannot log in to the account,\nemail " +
+                            emailFrom + " from the address receiving them.");
+                    send(message);
+                } catch (final MessagingException | UnsupportedEncodingException e) {
+                    logger.log(Level.WARNING, "email error", e);
+                }
+            }
+        }
+
+        try (final SQLiteStatement updateRetireSuggested = conn.prepare(
+                "UPDATE Devices SET retireSuggestedTime = ? WHERE fingerprint = ?")) {
+            for (final byte[] fingerprint : fingerprints) {
+                updateRetireSuggested.bind(1, now);
+                updateRetireSuggested.bind(2, fingerprint);
+                updateRetireSuggested.step();
+                updateRetireSuggested.reset();
+            }
+        }
+    }
+
     @Override
     public void run() {
         try (final SQLiteConnection conn = AttestationServer.open(AttestationServer.ATTESTATION_DATABASE)) {
@@ -208,7 +268,7 @@ class AlertDispatcher implements Runnable {
                 SELECT userId, username, alertDelay FROM Accounts
                 WHERE (SELECT 1 FROM Devices WHERE userId = Accounts.userID
                     AND verifiedTimeLast < ? - alertDelay * 1000 AND deletionTime is NULL
-                    AND pending = 0
+                    AND retiredTime IS NULL AND pending = 0
                     AND (expiredTimeLast IS NULL OR expiredTimeLast < ?))""")) {
             selectAccountsForExpiryAlert.bind(1, now);
             selectAccountsForExpiryAlert.bind(2, now - ALERT_THROTTLE_MS);
@@ -223,19 +283,19 @@ class AlertDispatcher implements Runnable {
         try (final SQLiteStatement selectExpired = conn.prepare("""
                     SELECT fingerprint, trustProfile FROM Devices
                     WHERE userId = ? AND verifiedTimeLast < ? AND deletionTime IS NULL
-                    AND pending = 0""");
+                    AND retiredTime IS NULL AND pending = 0""");
                 final SQLiteStatement updateExpired = conn.prepare(
                     "UPDATE Devices SET expiredTimeLast = ? WHERE fingerprint = ?");
                 final SQLiteStatement selectFailed = conn.prepare("""
                     SELECT fingerprint, trustProfile, failureReason FROM Devices
                     WHERE userId = ? AND failureTimeLast > coalesce(failureAlertTime, 0)
-                    AND trustProfile = 2 AND deletionTime IS NULL AND pending = 0""");
+                    AND trustProfile = 2 AND deletionTime IS NULL AND retiredTime IS NULL AND pending = 0""");
                 // Only profile 2 devices record failures, so profile 1 alerting is unchanged.
                 final SQLiteStatement selectAccountsForFailureAlert = conn.prepare("""
                     SELECT userId, username, alertDelay FROM Accounts
                     WHERE EXISTS (SELECT 1 FROM Devices WHERE userId = Accounts.userId
                         AND failureTimeLast > coalesce(failureAlertTime, 0) AND trustProfile = 2
-                        AND deletionTime IS NULL AND pending = 0)""");
+                        AND deletionTime IS NULL AND retiredTime IS NULL AND pending = 0)""");
                 final SQLiteStatement updateFailureAlert = conn.prepare(
                     "UPDATE Devices SET failureAlertTime = ? WHERE userId = ? AND trustProfile = 2");
                 final SQLiteStatement selectEmails = conn.prepare("SELECT address FROM EmailAddresses WHERE userId = ?")) {
@@ -348,6 +408,7 @@ class AlertDispatcher implements Runnable {
             }
 
             sendPendingNotices(conn, session, emailFrom, now, selectEmails);
+            sendRetireSuggestions(conn, session, emailFrom, now, selectEmails);
         }
     }
 }

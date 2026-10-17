@@ -107,7 +107,15 @@ class AlertDispatcherTest {
                 + "\n";
     }
 
-    private List<String> recipients() throws Exception {
+    private static boolean isRetireSuggestion(final Message message) {
+        try {
+            return "Was the old phone reset?".equals(message.getSubject());
+        } catch (final MessagingException e) {
+            throw new AssertionError(e);
+        }
+    }
+
+        private List<String> recipients() throws Exception {
         final List<String> recipients = new ArrayList<>();
         for (final Message message : dispatcher.sent) {
             assertEquals(1, message.getRecipients(Message.RecipientType.TO).length);
@@ -130,6 +138,9 @@ class AlertDispatcherTest {
         device(0x06, carol, NOW);
 
         dispatcher.dispatch(conn, NOW);
+        // DiamaneOS: device 0x03 started after 0x01 and 0x02 stopped, so Alice is also asked whether
+        // the old phone was reset. This test is about the expiry alerts.
+        dispatcher.sent.removeIf(AlertDispatcherTest::isRetireSuggestion);
 
         assertEquals(List.of("alice@example.com", "alice@example.org"), recipients());
         for (final Message message : dispatcher.sent) {

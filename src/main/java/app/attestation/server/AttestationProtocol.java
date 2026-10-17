@@ -906,7 +906,8 @@ class AttestationProtocol {
                             pinnedAppVariant,
                             pinnedSecurityLevel,
                             userId,
-                            trustProfile
+                            trustProfile,
+                            retiredTime
                         FROM Devices WHERE fingerprint = ?""")) {
                     st.bind(1, fingerprint);
                     if (st.step()) {
@@ -927,6 +928,9 @@ class AttestationProtocol {
                             throw new GeneralSecurityException("wrong userId");
                         }
                         pinnedTrustProfile = st.columnInt(10);
+                        if (!st.columnNull(11)) {
+                            throw new GeneralSecurityException("device retired");
+                        }
                     } else {
                         throw new GeneralSecurityException(
                                 "Pairing data for this Auditee is missing. Cannot perform paired attestation.\n" +
