@@ -175,6 +175,17 @@ class AlertDispatcher implements Runnable {
         }
     }
 
+    // A phone that keeps failing for the same reason alerts at most once per ALERT_THROTTLE_MS. A new
+    // reason, or a failure after a successful check since the last alert, alerts at once. A failure the
+    // phone recovered from within that time raises no late alert.
+    private static final String FAILURE_ALERT_DUE = """
+            trustProfile = 2 AND deletionTime IS NULL AND retiredTime IS NULL AND pending = 0
+            AND failureTimeLast > coalesce(failureAlertTime, 0)
+            AND (failureAlertTime IS NULL OR failureReason IS NOT failureAlertReason
+                OR failureTimeLast - failureAlertTime >= %d
+                OR (verifiedTimeLast > failureAlertTime AND failureTimeLast > verifiedTimeLast))"""
+            .formatted(ALERT_THROTTLE_MS);
+
     @Override
     public void run() {
         try (final SQLiteConnection conn = AttestationServer.open(AttestationServer.ATTESTATION_DATABASE)) {
@@ -288,16 +299,14 @@ class AlertDispatcher implements Runnable {
                     "UPDATE Devices SET expiredTimeLast = ? WHERE fingerprint = ?");
                 final SQLiteStatement selectFailed = conn.prepare("""
                     SELECT fingerprint, trustProfile, failureReason FROM Devices
-                    WHERE userId = ? AND failureTimeLast > coalesce(failureAlertTime, 0)
-                    AND trustProfile = 2 AND deletionTime IS NULL AND retiredTime IS NULL AND pending = 0""");
+                    WHERE userId = ? AND\s""" + FAILURE_ALERT_DUE);
                 // Only profile 2 devices record failures, so profile 1 alerting is unchanged.
                 final SQLiteStatement selectAccountsForFailureAlert = conn.prepare("""
                     SELECT userId, username, alertDelay FROM Accounts
-                    WHERE EXISTS (SELECT 1 FROM Devices WHERE userId = Accounts.userId
-                        AND failureTimeLast > coalesce(failureAlertTime, 0) AND trustProfile = 2
-                        AND deletionTime IS NULL AND retiredTime IS NULL AND pending = 0)""");
+                    WHERE EXISTS (SELECT 1 FROM Devices WHERE userId = Accounts.userId AND\s""" +
+                    FAILURE_ALERT_DUE + ")");
                 final SQLiteStatement updateFailureAlert = conn.prepare(
-                    "UPDATE Devices SET failureAlertTime = ? WHERE userId = ? AND trustProfile = 2");
+                    "UPDATE Devices SET failureAlertTime = ?, failureAlertReason = ? WHERE fingerprint = ?");
                 final SQLiteStatement selectEmails = conn.prepare("SELECT address FROM EmailAddresses WHERE userId = ?")) {
             for (final Account account : accountsForExpiryAlert) {
                 final ArrayList<byte[]> expiredFingerprints = new ArrayList<>();
@@ -360,18 +369,23 @@ class AlertDispatcher implements Runnable {
             }
             selectAccountsForFailureAlert.reset();
 
+            record Failure(byte[] fingerprint, String reason) {}
             for (final Account account : accountsForFailureAlert) {
                 final StringBuilder failed = new StringBuilder();
+                final ArrayList<Failure> failures = new ArrayList<>();
                 selectFailed.bind(1, account.userId);
                 while (selectFailed.step()) {
-                    appendFingerprint(failed, selectFailed.columnBlob(0), selectFailed.columnInt(1));
-                    if (!selectFailed.columnNull(2)) {
-                        failed.append("  ").append(selectFailed.columnString(2)).append("\n");
+                    final Failure failure = new Failure(selectFailed.columnBlob(0),
+                            selectFailed.columnNull(2) ? null : selectFailed.columnString(2));
+                    failures.add(failure);
+                    appendFingerprint(failed, failure.fingerprint, selectFailed.columnInt(1));
+                    if (failure.reason != null) {
+                        failed.append("  ").append(failure.reason).append("\n");
                     }
                 }
                 selectFailed.reset();
 
-                if (failed.length() == 0) {
+                if (failures.isEmpty()) {
                     continue;
                 }
 
@@ -401,10 +415,14 @@ class AlertDispatcher implements Runnable {
                     }
                 }
 
-                updateFailureAlert.bind(1, now);
-                updateFailureAlert.bind(2, account.userId);
-                updateFailureAlert.step();
-                updateFailureAlert.reset();
+                // Only the devices in this alert, with the reason they were alerted for.
+                for (final Failure failure : failures) {
+                    updateFailureAlert.bind(1, now);
+                    updateFailureAlert.bind(2, failure.reason);
+                    updateFailureAlert.bind(3, failure.fingerprint);
+                    updateFailureAlert.step();
+                    updateFailureAlert.reset();
+                }
             }
 
             sendPendingNotices(conn, session, emailFrom, now, selectEmails);
