@@ -105,6 +105,7 @@ class AlertDispatcher implements Runnable {
                         send(message);
                     } catch (final MessagingException | UnsupportedEncodingException e) {
                         logger.log(Level.WARNING, "email error", e);
+                        OperationalLog.report("alert email not sent", e);
                     }
                 }
                 updatePendingNotice.bind(1, now);
@@ -160,6 +161,7 @@ class AlertDispatcher implements Runnable {
                     send(message);
                 } catch (final MessagingException | UnsupportedEncodingException e) {
                     logger.log(Level.WARNING, "email error", e);
+                    OperationalLog.report("alert email not sent", e);
                 }
             }
         }
@@ -197,6 +199,7 @@ class AlertDispatcher implements Runnable {
                     dispatch(conn, System.currentTimeMillis());
                 } catch (final SQLiteException e) {
                     logger.log(Level.WARNING, "database error", e);
+                    OperationalLog.report("alerts not dispatched", e);
                 }
 
                 logger.info("dispatching alerts completed");
@@ -240,6 +243,7 @@ class AlertDispatcher implements Runnable {
         if (emailLocal == 1) {
             if (emailFrom == null) {
                 logger.warning("missing configuration for sending alert emails");
+                OperationalLog.report("alert email configuration missing", null);
                 return;
             }
             final Properties props = new Properties();
@@ -251,6 +255,7 @@ class AlertDispatcher implements Runnable {
         } else {
             if (emailUsername == null || emailPassword == null || emailHost == null || emailPort == null || emailFrom == null) {
                 logger.warning("missing configuration for sending alert emails");
+                OperationalLog.report("alert email configuration missing", null);
                 return;
             }
 
@@ -356,6 +361,7 @@ class AlertDispatcher implements Runnable {
                         }
                     } catch (final MessagingException | UnsupportedEncodingException e) {
                         logger.log(Level.WARNING, "email error", e);
+                        OperationalLog.report("alert email not sent", e);
                     }
                 }
             }
@@ -412,6 +418,7 @@ class AlertDispatcher implements Runnable {
                         send(message);
                     } catch (final MessagingException | UnsupportedEncodingException e) {
                         logger.log(Level.WARNING, "email error", e);
+                        OperationalLog.report("alert email not sent", e);
                     }
                 }
 
