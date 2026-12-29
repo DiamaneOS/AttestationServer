@@ -6,6 +6,12 @@ The trusted device record controls StrongBox requirements. An allowlisted record
 
 DiamaneOS and GrapheneOS release signatures use distinct Auditor pairing variants. Empty signature pins accept nothing. Verified-boot keys come from explicit allowlist entries. Sample submission is removed, and request diagnostics are disabled.
 
+## DiamaneOS phones with a manufacturer root
+
+A phone whose chain ends at one of the pinned Google roots pairs under the same rules as upstream's phones with an OS key of their own. It must be locked, report self-signed verified boot with a configured OS key, attest at the configured security level and meet the minimum attestation and KeyMint versions. No release list, bound challenge or approval is involved.
+
+A phone paired without a manufacturer root can pair again once its keys chain to one. The new pairing is a device of its own, and the old one keeps verifying until Auditor drops it after the server accepted the new one. The account holder then retires the old record.
+
 ## Pairings without a manufacturer root
 
 Some phones attest only with keys that chain to no manufacturer root. A second trust profile accepts their first pairing under these conditions:

@@ -279,7 +279,9 @@ final class FuzzFixture {
                         .add("name", "Test Phone")
                         .add("osName", "Test OS")
                         .add("verifiedBootKey", BaseEncoding.base16().encode(TEST_AVB_KEY))
-                        .add("securityLevel", "TRUSTED_ENVIRONMENT")))
+                        .add("securityLevel", "TRUSTED_ENVIRONMENT")
+                        .add("attestationVersion", 300)
+                        .add("keyMintVersion", 300)))
                 .build().toString();
         return TrustConfig.parse(json.getBytes(StandardCharsets.UTF_8));
     }

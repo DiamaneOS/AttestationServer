@@ -136,11 +136,15 @@ public final class CertChainFuzz {
         final var application = record.softwareEnforced.attestationApplicationId.orElseThrow();
         final boolean profile1 = c == 0;
         final String bootKey = com.google.common.io.BaseEncoding.base16().encode(root.verifiedBootKey);
+        // the configured device pairs under either profile, the allowlisted one only under profile 1
+        final boolean configured = root.verifiedBootState == RootOfTrust.VerifiedBootState.SELF_SIGNED
+                && bootKey.equals(com.google.common.io.BaseEncoding.base16().encode(FuzzFixture.TEST_AVB_KEY))
+                && record.attestationSecurityLevel == ParsedAttestationRecord.SecurityLevel.TRUSTED_ENVIRONMENT;
+        final boolean allowlisted = profile1
+                && root.verifiedBootState == RootOfTrust.VerifiedBootState.VERIFIED
+                && bootKey.equals(FuzzFixture.profile1BootKey());
         if (!root.deviceLocked
-                || root.verifiedBootState != (profile1 ? RootOfTrust.VerifiedBootState.VERIFIED
-                        : RootOfTrust.VerifiedBootState.SELF_SIGNED)
-                || !bootKey.equals(profile1 ? FuzzFixture.profile1BootKey()
-                        : com.google.common.io.BaseEncoding.base16().encode(FuzzFixture.TEST_AVB_KEY))
+                || !(configured || allowlisted)
                 || record.attestationSecurityLevel == ParsedAttestationRecord.SecurityLevel.SOFTWARE
                 || record.keymasterSecurityLevel != record.attestationSecurityLevel
                 || application.packageInfos.size() != 1 || !application.packageInfos.get(0).packageName.equals("de.diamaneos.auditor")

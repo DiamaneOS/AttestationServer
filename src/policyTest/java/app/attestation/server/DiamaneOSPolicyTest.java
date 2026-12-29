@@ -26,6 +26,13 @@ public final class DiamaneOSPolicyTest {
                 AttestationProtocol.fingerprintsNonStock.get("0".repeat(64)) == null,
                 "unknown verified-boot keys must not receive an FP6 exception");
         final TrustConfig trust = TrustConfig.get();
+        require(trust.devices.stream().map(TrustConfig.Device::info).allMatch(info -> !info.requiresStrongBox()
+                && info.attestationVersion() == 300 && info.keymasterVersion() == 300),
+                "DiamaneOS devices must use the TEE rule with their minimum versions");
+        require(trust.devices.stream().noneMatch(device ->
+                AttestationProtocol.fingerprintsStock.containsKey(device.verifiedBootKey()) ||
+                AttestationProtocol.fingerprintsNonStock.containsKey(device.verifiedBootKey())),
+                "a DiamaneOS key must only be in the trust configuration");
         require(trust.releaseListSigners.keySet().equals(java.util.Set.of(
                 "0B0A4D2CD3680FF4F3993CA8A61CDA93417680F5151090154EDCD52655C7E4AB")),
                 "release lists must be signed by the offline policy key");

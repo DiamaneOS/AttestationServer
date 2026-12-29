@@ -27,6 +27,8 @@ import org.bouncycastle.asn1.x509.V3TBSCertificateGenerator;
 import java.io.ByteArrayInputStream;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import java.security.MessageDigest;
@@ -41,13 +43,28 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 
-// Software-made reports shaped like a profile 2 Auditee's. They carry no hardware trust.
+// Software-made reports shaped like an Auditee's. They carry no hardware trust.
 final class Profile2Fixture {
     static final byte[] AVB_KEY = sha256("test AVB key");
     static final byte[] AUDITOR_SIGNER = sha256("test Auditor signer");
     static final KeyPair LIST_SIGNER = keyPair();
 
+    private static final KeyPair MANUFACTURER_ROOT = keyPair();
+    private static final Certificate MANUFACTURER_ROOT_CERTIFICATE;
+
+    static {
+        try {
+            MANUFACTURER_ROOT_CERTIFICATE = certificate(MANUFACTURER_ROOT, new X500Name("CN=Test Root"),
+                    MANUFACTURER_ROOT, null, KeyUsage.keyCertSign);
+        } catch (final Exception e) {
+            throw new AssertionError(e);
+        }
+    }
+
     final KeyPair root = keyPair();
+    // null for a local root, else the key a remotely provisioned chain has below its root
+    KeyPair intermediate;
+    boolean trustedRoot = true;
     final KeyPair attest = keyPair();
     final KeyPair persistent = keyPair();
     // null for an initial pairing, else the fresh key of a later check
@@ -60,6 +77,7 @@ final class Profile2Fixture {
     byte[] bootHash = sha256("release 1");
     boolean locked = true;
     RootOfTrust.VerifiedBootState state = RootOfTrust.VerifiedBootState.SELF_SIGNED;
+    ParsedAttestationRecord.SecurityLevel level = ParsedAttestationRecord.SecurityLevel.TRUSTED_ENVIRONMENT;
     int osVersion = 170000;
     int osPatchLevel = 202610;
     int vendorPatchLevel = 20261005;
@@ -72,26 +90,47 @@ final class Profile2Fixture {
     // when set, the leaf carries these bytes as its attestation extension
     byte[] leafKeyDescription;
     private Certificate attestCertificate;
+    private Certificate intermediateCertificate;
     private Certificate rootCertificate;
+
+    // Puts the test root in place of the first bundled one. Must run before AttestationProtocol is
+    // loaded, with the roots folder of the working directory first on the class path.
+    static void installManufacturerRoot() throws Exception {
+        final Path path = Path.of("roots", "app", "attestation", "server", "google_root_0.der");
+        Files.createDirectories(path.getParent());
+        Files.write(path, MANUFACTURER_ROOT_CERTIFICATE.getEncoded());
+    }
+
+    static Profile2Fixture manufacturerRooted() {
+        final Profile2Fixture fixture = new Profile2Fixture();
+        fixture.intermediate = keyPair();
+        return fixture;
+    }
 
     // Serialized Auditor message for the current state, signed with the persistent key.
     byte[] message() throws Exception {
         final X500Name name = new X500Name("CN=Android Keystore Key");
-        final ParsedAttestationRecord.SecurityLevel tee = ParsedAttestationRecord.SecurityLevel.TRUSTED_ENVIRONMENT;
         if (attestCertificate == null) {
-            rootCertificate = certificate(root, name, root, null, KeyUsage.keyCertSign);
-            attestCertificate = certificate(attest, name, root,
+            rootCertificate = intermediate != null && trustedRoot ? MANUFACTURER_ROOT_CERTIFICATE
+                    : certificate(root, name, root, null, KeyUsage.keyCertSign);
+            if (intermediate != null) {
+                intermediateCertificate = certificate(intermediate, name, trustedRoot ? MANUFACTURER_ROOT : root,
+                        null, KeyUsage.keyCertSign);
+            }
+            attestCertificate = certificate(attest, name, intermediate != null ? intermediate : root,
                     extension(Set.of(AuthorizationList.OperationPurpose.ATTEST_KEY),
-                            attestChallenge != null ? attestChallenge : challenge, tee).getEncoded(), KeyUsage.keyCertSign);
+                            attestChallenge != null ? attestChallenge : challenge, level).getEncoded(), KeyUsage.keyCertSign);
         }
         final KeyPair leafKey = fresh != null ? fresh : persistent;
         final Certificate leaf = certificate(leafKey, name, attest, leafKeyDescription != null ? leafKeyDescription
                 : extension(Set.of(AuthorizationList.OperationPurpose.SIGN, AuthorizationList.OperationPurpose.VERIFY),
-                        challenge, tee).getEncoded(), KeyUsage.digitalSignature);
+                        challenge, level).getEncoded(), KeyUsage.digitalSignature);
         if (fresh == null) {
             persistentCertificate = leaf;
         }
-        final Certificate[] chain = {leaf, attestCertificate, rootCertificate};
+        final Certificate[] chain = intermediate == null
+                ? new Certificate[]{leaf, attestCertificate, rootCertificate}
+                : new Certificate[]{leaf, attestCertificate, intermediateCertificate, rootCertificate};
         return serialize(AttestationProtocol.encodeChain(AttestationProtocol.DEFLATE_DICTIONARY_5, chain));
     }
 
@@ -187,7 +226,9 @@ final class Profile2Fixture {
                         .add("name", "Test Phone")
                         .add("osName", "DiamaneOS")
                         .add("verifiedBootKey", BaseEncoding.base16().encode(AVB_KEY))
-                        .add("securityLevel", "TRUSTED_ENVIRONMENT")))
+                        .add("securityLevel", "TRUSTED_ENVIRONMENT")
+                        .add("attestationVersion", 300)
+                        .add("keyMintVersion", 300)))
                 .build().toString();
         return TrustConfig.parse(json.getBytes(StandardCharsets.UTF_8));
     }

@@ -1419,8 +1419,7 @@ class AttestationServer {
                         info = fingerprintsStock.get(verifiedBootKey);
                     }
                 }
-                final int trustProfile = select.columnInt(28);
-                if (trustProfile == 2) {
+                if (info == null) {
                     final List<TrustConfig.Device> configured;
                     try {
                         configured = TrustConfig.get().devicesFor(verifiedBootKey, pinnedSecurityLevel);
@@ -1428,13 +1427,12 @@ class AttestationServer {
                         throw new IOException(e);
                     }
                     if (!configured.isEmpty()) {
-                        info = new DeviceInfo(configured.get(0).name(), 0, 0, false,
-                                configured.get(0).osName(), false);
+                        info = configured.get(0).info();
                     }
                 }
                 device.add("osName", info != null ? info.osName() : "Unknown (legacy device)");
                 device.add("name", info != null ? info.name() : "Unknown (legacy device)");
-                device.add("trustProfile", trustProfile);
+                device.add("trustProfile", select.columnInt(28));
                 if (!select.columnNull(29) && !select.columnString(29).isEmpty()) {
                     device.add("reviewFlags", select.columnString(29));
                 }

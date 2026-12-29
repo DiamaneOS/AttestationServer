@@ -1,5 +1,7 @@
 package app.attestation.server;
 
+import app.attestation.server.attestation.ParsedAttestationRecord;
+import app.attestation.server.attestation.RootOfTrust;
 import app.attestation.server.sqlite.SQLiteConnection;
 import app.attestation.server.sqlite.SQLiteStatement;
 import com.github.benmanes.caffeine.cache.Cache;
@@ -29,6 +31,7 @@ public final class Profile2Test {
         if (Files.exists(Path.of("attestation.db"))) {
             throw new AssertionError("run from an empty working directory");
         }
+        Profile2Fixture.installManufacturerRoot();
         AttestationServer.setupAttestationDatabase(AttestationServer.ATTESTATION_DATABASE);
         require(userVersion() == 19 && hasColumn("failureAlertReason"), "new databases start at schema 19");
         trust = Profile2Fixture.trust();
@@ -171,6 +174,7 @@ public final class Profile2Test {
         verify(fourth.message(), bob, false, list1);
         require(!Profile2Handlers.rejectDevice(bob, fingerprint(phone)), "approved phones cannot be rejected");
 
+        manufacturerRoot(account("erin"), list1);
         failureAlerts(list1);
         migration(list1);
         releaseListStore();
@@ -179,6 +183,44 @@ public final class Profile2Test {
         malformedReports(alice, list1);
         malformedRequests(alice);
         System.out.println("Profile 2 server tests: " + passed + " checks passed (software fixtures, no hardware claim).");
+    }
+
+    // A phone with a chain to a manufacturer root pairs under profile 1, without the release list,
+    // a bound challenge or approval. Its profile 2 pairing keeps verifying until it is retired.
+    private static void manufacturerRoot(final long userId, final ReleaseList list) throws Exception {
+        final Profile2Fixture old = approved(userId, list);
+        final Profile2Fixture phone = Profile2Fixture.manufacturerRooted();
+        phone.challenge = challenge(-1, 50000);
+        verify(phone.message(), userId, false, null);
+        require(column(phone, "trustProfile") == 1 && column(phone, "pending") == 0, "paired under profile 1");
+        succeed(old, userId, list);
+        phone.nextCheck(challenge(-1, 0));
+        verify(phone.message(), userId, true, null);
+
+        setLastVerified(old, column(phone, "verifiedTimeFirst") - 13L * 60 * 60 * 1000);
+        require(retireSuggested(old) && !retireSuggested(phone), "replaced pairing suggested for retiring");
+
+        rootedPairingRejected("not verified or self signed", userId,
+                f -> f.state = RootOfTrust.VerifiedBootState.UNVERIFIED);
+        rootedPairingRejected("not locked", userId, f -> f.locked = false);
+        rootedPairingRejected("invalid verified boot key", userId,
+                f -> f.state = RootOfTrust.VerifiedBootState.VERIFIED);
+        rootedPairingRejected("invalid verified boot key", userId,
+                f -> f.bootKey = Profile2Fixture.sha256("other OS key"));
+        rootedPairingRejected("attestation security level", userId,
+                f -> f.level = ParsedAttestationRecord.SecurityLevel.SOFTWARE);
+        rootedPairingRejected("attestation version", userId, f -> f.attestationVersion = 200);
+        rootedPairingRejected("keymaster version", userId, f -> f.keyMintVersion = 200);
+        rootedPairingRejected("not a valid key attestation root", userId, f -> f.trustedRoot = false);
+    }
+
+    private static void rootedPairingRejected(final String reason, final long userId, final Change change)
+            throws Exception {
+        final Profile2Fixture fixture = Profile2Fixture.manufacturerRooted();
+        change.apply(fixture);
+        fixture.challenge = challenge(userId, 1000);
+        rejected(reason, () -> verify(fixture.message(), userId, false, null));
+        require(!exists(fixture), "rejected pairing stores nothing: " + reason);
     }
 
     private interface Change {

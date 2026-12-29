@@ -600,14 +600,17 @@ class AttestationProtocol {
         final DeviceInfo device;
         TrustConfig.Device profile2Device = null;
         Profile2.Evidence evidence = null;
+        final TrustConfig.Device rootedDevice = manufacturerRooted ? trust.manufacturerRootedDevice(rootOfTrust,
+                verifiedBootKey, attestationSecurityLevelEnum) : null;
         if (!manufacturerRooted) {
             if (appVariant != AUDITOR_APP_VARIANT_RELEASE) {
                 throw new GeneralSecurityException("pairing without a manufacturer root requires the DiamaneOS Auditor");
             }
             evidence = profile2Evidence(attestation, rootOfTrust, verifiedBootKey);
             profile2Device = Profile2.device(trust, evidence);
-            // versions are matched exactly against the release list instead
-            device = new DeviceInfo(profile2Device.name(), 0, 0, false, profile2Device.osName(), false);
+            device = profile2Device.info();
+        } else if (rootedDevice != null) {
+            device = rootedDevice.info();
         } else if (verifiedBootState == RootOfTrust.VerifiedBootState.SELF_SIGNED) {
             if (attestationSecurityLevelEnum == ParsedAttestationRecord.SecurityLevel.STRONG_BOX) {
                 device = fingerprintsStrongBoxNonStock.get(verifiedBootKey);

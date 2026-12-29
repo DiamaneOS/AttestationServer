@@ -139,6 +139,24 @@ class DevicesTest {
         assertEquals(Json.createArrayBuilder().add(expected).build(), AttestationServer.getDevicesJson(conn, alice));
     }
 
+    // named from the trust configuration under either trust profile
+    @Test
+    void devicesJsonDiamaneOS() throws Exception {
+        final TrustConfig.Device configured = TrustConfig.get().devices.get(0);
+        for (final int trustProfile : new int[] {1, 2}) {
+            insert(conn, "Devices", with(fullDevice(alice), "fingerprint", bytes(trustProfile),
+                    "pinnedVerifiedBootKey", BaseEncoding.base16().decode(configured.verifiedBootKey()),
+                    "trustProfile", trustProfile));
+        }
+        final JsonArray devices = AttestationServer.getDevicesJson(conn, alice);
+        for (final int trustProfile : new int[] {1, 2}) {
+            final JsonObject device = find(devices, bytes(trustProfile));
+            assertEquals(configured.name(), device.getString("name"));
+            assertEquals(configured.osName(), device.getString("osName"));
+            assertEquals(trustProfile, device.getInt("trustProfile"));
+        }
+    }
+
     @Test
     void devicesJsonVariants() throws Exception {
         final Map<String, Object> base = fullDevice(alice);
