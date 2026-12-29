@@ -65,6 +65,7 @@ final class Profile2Fixture {
     // null for a local root, else the key a remotely provisioned chain has below its root
     KeyPair intermediate;
     boolean trustedRoot = true;
+    boolean attestKey = true;
     final KeyPair attest = keyPair();
     final KeyPair persistent = keyPair();
     // null for an initial pairing, else the fresh key of a later check
@@ -122,7 +123,8 @@ final class Profile2Fixture {
                             attestChallenge != null ? attestChallenge : challenge, level).getEncoded(), KeyUsage.keyCertSign);
         }
         final KeyPair leafKey = fresh != null ? fresh : persistent;
-        final Certificate leaf = certificate(leafKey, name, attest, leafKeyDescription != null ? leafKeyDescription
+        final Certificate leaf = certificate(leafKey, name, attestKey ? attest : intermediate,
+                leafKeyDescription != null ? leafKeyDescription
                 : extension(Set.of(AuthorizationList.OperationPurpose.SIGN, AuthorizationList.OperationPurpose.VERIFY),
                         challenge, level).getEncoded(), KeyUsage.digitalSignature);
         if (fresh == null) {
@@ -130,6 +132,7 @@ final class Profile2Fixture {
         }
         final Certificate[] chain = intermediate == null
                 ? new Certificate[]{leaf, attestCertificate, rootCertificate}
+                : !attestKey ? new Certificate[]{leaf, intermediateCertificate, rootCertificate}
                 : new Certificate[]{leaf, attestCertificate, intermediateCertificate, rootCertificate};
         return serialize(AttestationProtocol.encodeChain(AttestationProtocol.DEFLATE_DICTIONARY_5, chain));
     }

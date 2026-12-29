@@ -209,6 +209,10 @@ public final class Profile2Test {
                 f -> f.bootKey = Profile2Fixture.sha256("other OS key"));
         rootedPairingRejected("attestation security level", userId,
                 f -> f.level = ParsedAttestationRecord.SecurityLevel.SOFTWARE);
+        // the device has no StrongBox
+        rootedPairingRejected("invalid verified boot key", userId,
+                f -> f.level = ParsedAttestationRecord.SecurityLevel.STRONG_BOX);
+        rootedPairingRejected("missing per-pairing attest key", userId, f -> f.attestKey = false);
         rootedPairingRejected("attestation version", userId, f -> f.attestationVersion = 200);
         rootedPairingRejected("keymaster version", userId, f -> f.keyMintVersion = 200);
         rootedPairingRejected("not a valid key attestation root", userId, f -> f.trustedRoot = false);
