@@ -106,10 +106,12 @@ class AlertDispatcher implements Runnable {
     }
 
     // At most one alert per device in ALERT_THROTTLE_MS, whatever the reasons and the checks in between.
-    // The phone sends both, so neither may shorten the time.
+    // The phone sends both, so neither may shorten the time. A failure within it is alerted afterwards.
+    // The parameter is the latest time of the last alert.
     private static final String FAILURE_ALERT_DUE = """
             deletionTime IS NULL AND retiredTime IS NULL
-            AND failureTimeLast - coalesce(failureAlertTime, 0) >= %d""".formatted(ALERT_THROTTLE_MS);
+            AND failureTimeLast > coalesce(failureAlertTime, 0)
+            AND coalesce(failureAlertTime, 0) <= ?""";
 
     @Override
     public void run() {
@@ -290,6 +292,7 @@ class AlertDispatcher implements Runnable {
             }
 
             final ArrayList<Account> accountsForFailureAlert = new ArrayList<>();
+            selectAccountsForFailureAlert.bind(1, now - ALERT_THROTTLE_MS);
             while (selectAccountsForFailureAlert.step()) {
                 accountsForFailureAlert.add(new Account(
                         selectAccountsForFailureAlert.columnLong(0),
@@ -303,6 +306,7 @@ class AlertDispatcher implements Runnable {
                 final StringBuilder failed = new StringBuilder();
                 final ArrayList<Failure> failures = new ArrayList<>();
                 selectFailed.bind(1, account.userId);
+                selectFailed.bind(2, now - ALERT_THROTTLE_MS);
                 while (selectFailed.step()) {
                     final Failure failure = new Failure(selectFailed.columnBlob(0),
                             selectFailed.columnNull(1) ? null : selectFailed.columnString(1));

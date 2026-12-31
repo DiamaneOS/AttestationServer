@@ -531,7 +531,6 @@ public final class PairingTest {
         require(column(quiet, "failureAlertTime") == 0, "only the alerted device is marked");
         failDowngrade(phone, carol);
         require(emails(dispatcher, CAROL, FAILURE, 0) == 0, "same failure within a day is throttled");
-        require(emails(dispatcher, CAROL, FAILURE, DAY + 60000) == 0, "throttled failure raises no alert later");
         // neither another reason nor a successful check in between allows a second alert that day
         for (int round = 0; round < 3; round++) {
             failUnlocked(phone, carol);
@@ -549,13 +548,24 @@ public final class PairingTest {
         require(emails(dispatcher, CAROL, FAILURE, 0) == 0, "and is throttled on its own");
         succeed(quiet, carol);
 
-        // the alert a day back
-        exec("UPDATE Devices SET failureAlertTime = failureAlertTime - ? WHERE fingerprint = ?", DAY, fingerprint(phone));
+        // a day after the alert, the failures held back until then, also of a phone that recovered
+        succeed(phone, carol);
+        require(emails(dispatcher, CAROL, FAILURE, DAY - 60000) == 0, "held back for the whole day");
+        require(emails(dispatcher, CAROL, FAILURE, DAY + 60000) == 1, "failure held back alerts a day later");
+        require(lastAlert.split("OS patch level downgrade", -1).length == 3, "that alert names both devices");
+        for (final PhoneFixture alerted : List.of(phone, quiet)) {
+            exec("UPDATE Devices SET failureAlertTime = failureAlertTime - ? WHERE fingerprint = ?", DAY,
+                    fingerprint(alerted));
+        }
+        require(emails(dispatcher, CAROL, FAILURE, DAY + 120000) == 0, "and only once");
+
+        failDowngrade(phone, carol);
+        exec("UPDATE Devices SET failureAlertTime = ? WHERE fingerprint = ?",
+                System.currentTimeMillis() - DAY, fingerprint(phone));
         require(emails(dispatcher, CAROL, FAILURE, 0) == 1, "phone still failing a day after the alert alerts again");
         failUnlocked(phone, carol);
         require(emails(dispatcher, CAROL, FAILURE, 0) == 0, "and is throttled again");
         succeed(phone, carol);
-        require(emails(dispatcher, CAROL, FAILURE, DAY + 60000) == 0, "recovered phone gets no late alert");
 
         final long failureAlert = column(phone, "failureAlertTime");
         require(column(phone, "expiredTimeLast") == 0, "failure alerts leave expiry alone");
