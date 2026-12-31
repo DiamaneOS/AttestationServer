@@ -33,3 +33,5 @@ The database retains accounts, device pairing information, verification history 
 The [Debian deployment](https://github.com/DiamaneOS/infrastructure/tree/main/debian) separates root-owned code from application-writable encrypted state. The service account has no login or deployment permissions. `nginx/service-state.conf` controls public enrollment.
 
 The inherited website publisher is disabled. The site's pages are rewritten for DiamaneOS, and the donation pages are removed. The staged server configuration excludes upstream website assets and identity files. Nginx blocks their legacy donation and signing paths even when enrollment is enabled.
+
+`static/releases.json` is the signed release list that Auditor 93.1 checks phones against. The server itself doesn't read it. Nginx serves it as a plain file until the system releases with that version are out of use.
