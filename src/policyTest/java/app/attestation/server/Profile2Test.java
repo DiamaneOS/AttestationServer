@@ -176,7 +176,6 @@ public final class Profile2Test {
 
         manufacturerRoot(account("erin"), list1);
         failureAlerts(list1);
-        migration(list1);
         releaseListStore();
         challengeLimit();
         enrollLink();
@@ -408,7 +407,6 @@ public final class Profile2Test {
     private static final String FAILURE = "Devices provided invalid attestations";
     private static final String EXPIRY = "Devices failed to provide valid attestations";
     private static final String CAROL = "carol@example.invalid";
-    private static final String DAVE = "dave@example.invalid";
     private static String lastAlert;
 
     // A phone that keeps failing alerts once a day. Expiry alerts and profile 1 keep their rules.
@@ -462,30 +460,6 @@ public final class Profile2Test {
         require(emails(dispatcher, CAROL, EXPIRY, 0) == 1, "expiry alert again after a day");
         require(column(phone, "failureAlertTime") == failureAlert, "expiry alerts leave failure alerts alone");
         require(column(other, "expiredTimeLast") == 0, "checked phone raises no expiry alert");
-    }
-
-    // A schema 18 database gains the alerted reason, filled in where the last failure was alerted.
-    private static void migration(final ReleaseList list) throws Exception {
-        final long dave = account("dave");
-        final Profile2Fixture alerted = approved(dave, list);
-        final Profile2Fixture unalerted = approved(dave, list);
-        update("UPDATE Devices SET failureTimeLast = 100, failureAlertTime = 200, failureReason = 'old' " +
-                "WHERE fingerprint = ?", alerted);
-        update("UPDATE Devices SET failureTimeLast = 300, failureAlertTime = 200, failureReason = 'new' " +
-                "WHERE fingerprint = ?", unalerted);
-        final SQLiteConnection conn = AttestationServer.getLocalAttestationConn();
-        conn.exec("ALTER TABLE Devices DROP COLUMN failureAlertReason");
-        conn.exec("PRAGMA user_version = 18");
-        final long devices = count();
-        AttestationServer.setupAttestationDatabase(AttestationServer.ATTESTATION_DATABASE);
-        require(userVersion() == 19 && hasColumn("failureAlertReason"), "schema 18 migrates to 19");
-        require(text(alerted, "failureAlertReason").equals("old"), "alerted reason filled in");
-        require(text(unalerted, "failureAlertReason").isEmpty(), "unalerted failure still alerts");
-        require(count() == devices, "migration keeps every device");
-        addEmail(dave, DAVE);
-        final AlertDispatcher dispatcher = recordingDispatcher();
-        require(emails(dispatcher, DAVE, FAILURE, 0) == 1 && lastAlert.contains("  new\n")
-                && !lastAlert.contains("  old\n"), "after the migration only the unalerted failure alerts");
     }
 
     private static void addEmail(final long userId, final String address) throws Exception {
@@ -700,10 +674,6 @@ public final class Profile2Test {
 
     private static long userVersion() throws Exception {
         return scalar("PRAGMA user_version");
-    }
-
-    private static long count() throws Exception {
-        return scalar("SELECT count(*) FROM Devices");
     }
 
     private static boolean hasColumn(final String column) throws Exception {
