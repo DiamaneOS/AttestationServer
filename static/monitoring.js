@@ -407,7 +407,8 @@ function fetchDevices() {
             }
             if (device.invalidRoot) {
                 info.appendChild(create("p", "This phone was paired without Google's root, so nothing about it is " +
-                    "verified. Disable remote verification in Auditor on the phone, then add the phone again."));
+                    "verified. Disable remote verification in Auditor on the phone, then add the phone again. If its " +
+                    "Settings have no Attestation key provisioning, the phone needs a newer system first."));
                 continue;
             }
 
