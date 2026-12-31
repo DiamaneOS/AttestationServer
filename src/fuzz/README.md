@@ -8,9 +8,8 @@ format and the properties it checks at the top.
 | `ProtocolFuzz` | an attestation message as `/auditor/verify` receives it, against a temporary database |
 | `CertChainFuzz` | one certificate of a chain, or the attestation extension of a re-signed one |
 | `InflateFuzz` | the compressed certificate chain and its length fields |
-| `ReleaseListFuzz` | the signed release list and the trust configuration file |
 | `HttpFuzz` | requests to every HTTP handler, with two made-up accounts |
-| `EmailFuzz` | an alert address and device text through the alert dispatcher |
+| `EmailFuzz` | an alert address and a failure reason through the alert dispatcher |
 
 Run one target:
 

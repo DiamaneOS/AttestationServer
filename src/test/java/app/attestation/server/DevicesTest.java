@@ -107,9 +107,7 @@ class DevicesTest {
                 .add("verifiedBootKey", PIXEL_6_GRAPHENEOS)
                 .add("osName", "GrapheneOS")
                 .add("name", "Google Pixel 6")
-                .add("trustProfile", 1)
                 .add("retireSuggested", false)
-                .add("pending", false)
                 .add("verifiedBootHash", hex(bytes(0x6b)))
                 .add("pinnedOsVersion", 160_000)
                 .add("pinnedOsPatchLevel", 202_510)
@@ -139,22 +137,14 @@ class DevicesTest {
         assertEquals(Json.createArrayBuilder().add(expected).build(), AttestationServer.getDevicesJson(conn, alice));
     }
 
-    // named from the trust configuration under either trust profile
     @Test
     void devicesJsonDiamaneOS() throws Exception {
         final TrustConfig.Device configured = TrustConfig.get().devices.get(0);
-        for (final int trustProfile : new int[] {1, 2}) {
-            insert(conn, "Devices", with(fullDevice(alice), "fingerprint", bytes(trustProfile),
-                    "pinnedVerifiedBootKey", BaseEncoding.base16().decode(configured.verifiedBootKey()),
-                    "trustProfile", trustProfile));
-        }
-        final JsonArray devices = AttestationServer.getDevicesJson(conn, alice);
-        for (final int trustProfile : new int[] {1, 2}) {
-            final JsonObject device = find(devices, bytes(trustProfile));
-            assertEquals(configured.name(), device.getString("name"));
-            assertEquals(configured.osName(), device.getString("osName"));
-            assertEquals(trustProfile, device.getInt("trustProfile"));
-        }
+        insert(conn, "Devices", with(fullDevice(alice), "pinnedVerifiedBootKey",
+                BaseEncoding.base16().decode(configured.verifiedBootKey())));
+        final JsonObject device = AttestationServer.getDevicesJson(conn, alice).getJsonObject(0);
+        assertEquals(configured.name(), device.getString("name"));
+        assertEquals(configured.osName(), device.getString("osName"));
     }
 
     @Test

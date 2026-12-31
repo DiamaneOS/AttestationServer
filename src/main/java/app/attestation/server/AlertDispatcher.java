@@ -33,10 +33,7 @@ class AlertDispatcher implements Runnable {
 
     private record Account(long userId, String username, int alertDelay) {}
 
-    static final String PROFILE_2_LABEL = "First pairing not verified by hardware";
-
-    private static void appendFingerprint(final StringBuilder builder, final byte[] fingerprint,
-            final int trustProfile) {
+    private static void appendFingerprint(final StringBuilder builder, final byte[] fingerprint) {
         builder.append("* ");
         final String encoded = BaseEncoding.base16().encode(fingerprint);
         for (int i = 0; i < encoded.length(); i += FINGERPRINT_SPLIT_INTERVAL) {
@@ -45,75 +42,7 @@ class AlertDispatcher implements Runnable {
                 builder.append("-");
             }
         }
-        if (trustProfile == 2) {
-            builder.append(" (").append(PROFILE_2_LABEL).append(")");
-        }
         builder.append("\n");
-    }
-
-    // Tells the account once about each new profile 2 phone waiting for approval.
-    private void sendPendingNotices(final SQLiteConnection conn, final Session session, final String emailFrom,
-            final long now, final SQLiteStatement selectEmails) throws SQLiteException {
-        record Notice(long userId, String username, byte[] fingerprint, String details) {}
-        final ArrayList<Notice> notices = new ArrayList<>();
-        try (final SQLiteStatement selectPendingNotices = conn.prepare("""
-                SELECT Devices.userId, username, fingerprint, hex(verifiedBootHash), pinnedOsVersion,
-                    pinnedOsPatchLevel, pinnedVendorPatchLevel, pinnedBootPatchLevel, verifiedTimeFirst,
-                    reviewFlags
-                FROM Devices INNER JOIN Accounts ON Accounts.userId = Devices.userId
-                WHERE pending = 1 AND pendingNoticeTime IS NULL AND deletionTime IS NULL""")) {
-            while (selectPendingNotices.step()) {
-                final StringBuilder details = new StringBuilder();
-                appendFingerprint(details, selectPendingNotices.columnBlob(2), 2);
-                details.append("  Verified boot hash: ").append(selectPendingNotices.columnString(3)).append("\n")
-                        .append("  OS version: ").append(selectPendingNotices.columnInt(4))
-                        .append(", patch levels: ").append(selectPendingNotices.columnInt(5)).append(" / ")
-                        .append(selectPendingNotices.columnInt(6)).append(" / ")
-                        .append(selectPendingNotices.columnInt(7)).append("\n")
-                        .append("  First check: ").append(new java.util.Date(selectPendingNotices.columnLong(8)))
-                        .append("\n");
-                if (!selectPendingNotices.columnNull(9) && !selectPendingNotices.columnString(9).isEmpty()) {
-                    details.append("  Flagged for review: ").append(selectPendingNotices.columnString(9)).append("\n");
-                }
-                notices.add(new Notice(selectPendingNotices.columnLong(0), selectPendingNotices.columnString(1),
-                        selectPendingNotices.columnBlob(2), details.toString()));
-            }
-        }
-
-        try (final SQLiteStatement updatePendingNotice = conn.prepare(
-                "UPDATE Devices SET pendingNoticeTime = ? WHERE fingerprint = ?")) {
-            for (final Notice notice : notices) {
-                final ArrayList<String> addresses = new ArrayList<>();
-                selectEmails.bind(1, notice.userId);
-                while (selectEmails.step()) {
-                    addresses.add(selectEmails.columnString(0));
-                }
-                selectEmails.reset();
-                for (final String address : addresses) {
-                    try {
-                        final Message message = new MimeMessage(session);
-                        message.setFrom(new InternetAddress(emailFrom, EMAIL_DISPLAY_NAME));
-                        message.setRecipients(Message.RecipientType.TO, InternetAddress.parse(address));
-                        message.setSubject("New phone waiting for approval");
-                        message.setText("This is a message for the account '" + notice.username + "'.\n\n" +
-                                "A phone was paired with this account. Its hardware cannot prove that it is genuine:\n\n" +
-                                notice.details + "\nApprove it only if you added this phone yourself. Until then it " +
-                                "is not monitored and raises no alerts.\n\n" +
-                                "Log in to https://" + AttestationServer.DOMAIN + "/ to approve or reject it.\n\n" +
-                                "If you do not want to receive these emails and cannot log in to the account,\nemail " +
-                                emailFrom + " from the address receiving them.");
-                        send(message);
-                    } catch (final MessagingException | UnsupportedEncodingException e) {
-                        logger.log(Level.WARNING, "email error", e);
-                        OperationalLog.report("alert email not sent", e);
-                    }
-                }
-                updatePendingNotice.bind(1, now);
-                updatePendingNotice.bind(2, notice.fingerprint);
-                updatePendingNotice.step();
-                updatePendingNotice.reset();
-            }
-        }
     }
 
     // Asks once per device whether a phone that stopped checking in was reset, after a newer device
@@ -124,7 +53,7 @@ class AlertDispatcher implements Runnable {
         final java.util.LinkedHashMap<Long, StringBuilder> devices = new java.util.LinkedHashMap<>();
         final ArrayList<byte[]> fingerprints = new ArrayList<>();
         try (final SQLiteStatement selectRetireSuggestions = conn.prepare("""
-                SELECT Devices.userId, username, fingerprint, trustProfile FROM Devices
+                SELECT Devices.userId, username, fingerprint FROM Devices
                 INNER JOIN Accounts ON Accounts.userId = Devices.userId
                 WHERE retireSuggestedTime IS NULL AND\s""" + AttestationServer.RETIRE_SUGGESTED)) {
             selectRetireSuggestions.bind(1, now);
@@ -133,8 +62,7 @@ class AlertDispatcher implements Runnable {
                 usernames.put(userId, selectRetireSuggestions.columnString(1));
                 final byte[] fingerprint = selectRetireSuggestions.columnBlob(2);
                 fingerprints.add(fingerprint);
-                appendFingerprint(devices.computeIfAbsent(userId, k -> new StringBuilder()), fingerprint,
-                        selectRetireSuggestions.columnInt(3));
+                appendFingerprint(devices.computeIfAbsent(userId, k -> new StringBuilder()), fingerprint);
             }
         }
 
@@ -181,7 +109,7 @@ class AlertDispatcher implements Runnable {
     // reason, or a failure after a successful check since the last alert, alerts at once. A failure the
     // phone recovered from within that time raises no late alert.
     private static final String FAILURE_ALERT_DUE = """
-            trustProfile = 2 AND deletionTime IS NULL AND retiredTime IS NULL AND pending = 0
+            deletionTime IS NULL AND retiredTime IS NULL
             AND failureTimeLast > coalesce(failureAlertTime, 0)
             AND (failureAlertTime IS NULL OR failureReason IS NOT failureAlertReason
                 OR failureTimeLast - failureAlertTime >= %d
@@ -284,7 +212,7 @@ class AlertDispatcher implements Runnable {
                 SELECT userId, username, alertDelay FROM Accounts
                 WHERE (SELECT 1 FROM Devices WHERE userId = Accounts.userID
                     AND verifiedTimeLast < ? - alertDelay * 1000 AND deletionTime is NULL
-                    AND retiredTime IS NULL AND pending = 0
+                    AND retiredTime IS NULL
                     AND (expiredTimeLast IS NULL OR expiredTimeLast < ?))""")) {
             selectAccountsForExpiryAlert.bind(1, now);
             selectAccountsForExpiryAlert.bind(2, now - ALERT_THROTTLE_MS);
@@ -297,15 +225,15 @@ class AlertDispatcher implements Runnable {
         }
 
         try (final SQLiteStatement selectExpired = conn.prepare("""
-                    SELECT fingerprint, trustProfile FROM Devices
+                    SELECT fingerprint FROM Devices
                     WHERE userId = ? AND verifiedTimeLast < ? AND deletionTime IS NULL
-                    AND retiredTime IS NULL AND pending = 0""");
+                    AND retiredTime IS NULL""");
                 final SQLiteStatement updateExpired = conn.prepare(
                     "UPDATE Devices SET expiredTimeLast = ? WHERE fingerprint = ?");
                 final SQLiteStatement selectFailed = conn.prepare("""
-                    SELECT fingerprint, trustProfile, failureReason FROM Devices
+                    SELECT fingerprint, failureReason FROM Devices
                     WHERE userId = ? AND\s""" + FAILURE_ALERT_DUE);
-                // Only profile 2 devices record failures, so profile 1 alerting is unchanged.
+                // Only DiamaneOS phones record failures, so other phones raise the same alerts as upstream.
                 final SQLiteStatement selectAccountsForFailureAlert = conn.prepare("""
                     SELECT userId, username, alertDelay FROM Accounts
                     WHERE EXISTS (SELECT 1 FROM Devices WHERE userId = Accounts.userId AND\s""" +
@@ -321,7 +249,7 @@ class AlertDispatcher implements Runnable {
                 while (selectExpired.step()) {
                     final byte[] fingerprint = selectExpired.columnBlob(0);
                     expiredFingerprints.add(fingerprint);
-                    appendFingerprint(expired, fingerprint, selectExpired.columnInt(1));
+                    appendFingerprint(expired, fingerprint);
                 }
                 selectExpired.reset();
 
@@ -382,9 +310,9 @@ class AlertDispatcher implements Runnable {
                 selectFailed.bind(1, account.userId);
                 while (selectFailed.step()) {
                     final Failure failure = new Failure(selectFailed.columnBlob(0),
-                            selectFailed.columnNull(2) ? null : selectFailed.columnString(2));
+                            selectFailed.columnNull(1) ? null : selectFailed.columnString(1));
                     failures.add(failure);
-                    appendFingerprint(failed, failure.fingerprint, selectFailed.columnInt(1));
+                    appendFingerprint(failed, failure.fingerprint);
                     if (failure.reason != null) {
                         failed.append("  ").append(failure.reason).append("\n");
                     }
@@ -432,7 +360,6 @@ class AlertDispatcher implements Runnable {
                 }
             }
 
-            sendPendingNotices(conn, session, emailFrom, now, selectEmails);
             sendRetireSuggestions(conn, session, emailFrom, now, selectEmails);
         }
     }

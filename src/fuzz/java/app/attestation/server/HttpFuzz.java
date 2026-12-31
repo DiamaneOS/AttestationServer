@@ -61,9 +61,8 @@ public final class HttpFuzz {
             {"/api/account.png", "AttestationServer$AccountQrHandler", "1"},
             {"/api/configuration", "AttestationServer$ConfigurationHandler", "1"},
             {"/api/delete-device", "AttestationServer$DeleteDeviceHandler", "1"},
-            {"/api/retire-device", "Profile2Handlers$RetireDeviceHandler", "1"},
-            {"/api/enroll-link", "Profile2Handlers$EnrollLinkHandler", "1"},
-            {"/releases.json", "Profile2Handlers$ReleaseListHandler", "0"},
+            {"/api/retire-device", "DiamaneOSHandlers$RetireDeviceHandler", "1"},
+            {"/api/enroll-link", "DiamaneOSHandlers$EnrollLinkHandler", "1"},
             {"/api/devices.json", "AttestationServer$DevicesHandler", "1"},
             {"/api/attestation-history.json", "AttestationServer$AttestationHistoryHandler", "1"},
             {"/auditor/challenge", "AttestationServer$ChallengeHandler", "0"},
@@ -72,23 +71,19 @@ public final class HttpFuzz {
         for (final String[] h : handlers) {
             endpoints.add(new Endpoint(h[0], handler(h[1]), h[2].equals("1")));
         }
-        endpoints.add(new Endpoint("/api/approve-device", handler("Profile2Handlers$PendingDeviceHandler", true), true));
-        endpoints.add(new Endpoint("/api/reject-device", handler("Profile2Handlers$PendingDeviceHandler", false), true));
 
-        // phones: a profile 1 phone of alice, an approved profile 2 phone of alice, a pending one of bob
-        final Cache<ByteBuffer, AttestationProtocol.PendingChallenge> challenges = Caffeine.newBuilder().build();
+        // phones: a listed and a DiamaneOS phone of alice, a DiamaneOS phone of bob
+        final Cache<ByteBuffer, Boolean> challenges = Caffeine.newBuilder().build();
         final TrustConfig trust = FuzzFixture.trust();
-        final ReleaseList releases = FuzzFixture.releases();
-        final Object[][] phones = {{"http p1", true, FuzzDb.alice}, {"http p2", false, FuzzDb.alice},
-                {"http p2 bob", false, FuzzDb.bob}};
+        final Object[][] phones = {{"http listed", FuzzFixture.Kind.LISTED, FuzzDb.alice},
+                {"http", FuzzFixture.Kind.DIAMANEOS, FuzzDb.alice},
+                {"http bob", FuzzFixture.Kind.DIAMANEOS, FuzzDb.bob}};
         for (final Object[] phone : phones) {
-            final FuzzFixture fixture = new FuzzFixture((String) phone[0], (Boolean) phone[1]);
-            challenges.put(ByteBuffer.wrap(fixture.challenge), new AttestationProtocol.PendingChallenge(
-                    System.currentTimeMillis() - 1000, (Long) phone[2]));
-            AttestationProtocol.verifySerialized(fixture.message(), challenges, (Long) phone[2], false, trust, releases);
+            final FuzzFixture fixture = new FuzzFixture((String) phone[0], (FuzzFixture.Kind) phone[1]);
+            challenges.put(ByteBuffer.wrap(fixture.challenge), true);
+            AttestationProtocol.verifySerialized(fixture.message(), challenges, (Long) phone[2], false, trust);
             fingerprints.add(BaseEncoding.base16().encode(fixture.fingerprint()));
         }
-        Profile2Handlers.approveDevice(FuzzDb.alice, BaseEncoding.base16().decode(fingerprints.get(1)));
         aliceSession = session(FuzzDb.alice, ALICE_TOKEN, Long.MAX_VALUE);
         aliceExpired = session(FuzzDb.alice, FuzzFixture.token("alice old session"), 1);
         bobSession = session(FuzzDb.bob, BOB_TOKEN, Long.MAX_VALUE);

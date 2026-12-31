@@ -31,8 +31,8 @@ public final class InflateFuzz {
 
     public static List<byte[]> seeds() throws Exception {
         fuzzerInitialize();
-        for (final boolean profile1 : new boolean[]{true, false}) {
-            final Certificate[] chain = new FuzzFixture(profile1 ? "inflate p1" : "inflate p2", profile1).chain();
+        for (final FuzzFixture.Kind kind : FuzzFixture.Kind.values()) {
+            final Certificate[] chain = new FuzzFixture("inflate " + kind, kind).chain();
             seeds.add(Bytes.concat(new byte[]{0}, AttestationProtocol.encodeChain(
                     AttestationProtocol.DEFLATE_DICTIONARY_5, chain)));
             seeds.add(Bytes.concat(new byte[]{1}, AttestationProtocol.encodeChain(

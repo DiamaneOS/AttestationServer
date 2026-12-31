@@ -245,29 +245,32 @@ val diamaneOSPolicyTest = tasks.register<JavaExec>("diamaneOSPolicyTest") {
 }
 
 // Uses the SQLite JNI library the build compiles, as the unit tests do. A test root the test writes
-// to roots takes the place of the first bundled one.
-val profile2Test = tasks.register<JavaExec>("profile2Test") {
-    dependsOn(tasks.named(policyTests.classesTaskName), checkSqliteJniGlibc)
-    val dir = layout.buildDirectory.dir("profile2Test").get().asFile
-    classpath = files(File(dir, "roots")) + policyTests.runtimeClasspath
-    mainClass.set("app.attestation.server.Profile2Test")
-    javaLauncher.set(javaToolchains.launcherFor {
-        languageVersion.set(JavaLanguageVersion.of(25))
-    })
-    workingDir = dir
-    jvmArgs("--enable-native-access=ALL-UNNAMED")
-    jvmArgumentProviders.add(objects.newInstance<JavaLibraryPath>().apply {
-        library.fileProvider(compileSqliteJni.map { it.outputs.files.singleFile })
-    })
-    doFirst {
-        dir.deleteRecursively()
-        File(dir, "roots").mkdirs()
+// to roots takes the place of the first bundled one. Runs with a new database and with the stored one.
+val pairingTests = listOf("new", "stored").map { database ->
+    tasks.register<JavaExec>("pairingTest" + database.replaceFirstChar { it.uppercase() }) {
+        dependsOn(tasks.named(policyTests.classesTaskName), checkSqliteJniGlibc)
+        val dir = layout.buildDirectory.dir(name).get().asFile
+        classpath = files(File(dir, "roots")) + policyTests.runtimeClasspath
+        mainClass.set("app.attestation.server.PairingTest")
+        args(database)
+        javaLauncher.set(javaToolchains.launcherFor {
+            languageVersion.set(JavaLanguageVersion.of(25))
+        })
+        workingDir = dir
+        jvmArgs("--enable-native-access=ALL-UNNAMED")
+        jvmArgumentProviders.add(objects.newInstance<JavaLibraryPath>().apply {
+            library.fileProvider(compileSqliteJni.map { it.outputs.files.singleFile })
+        })
+        doFirst {
+            dir.deleteRecursively()
+            File(dir, "roots").mkdirs()
+        }
     }
 }
 
 tasks.check {
     dependsOn(diamaneOSPolicyTest)
-    dependsOn(profile2Test)
+    dependsOn(pairingTests)
 }
 
 // Fuzz targets, run one at a time with -PfuzzTarget=<class> and optional -PfuzzArgs="...".

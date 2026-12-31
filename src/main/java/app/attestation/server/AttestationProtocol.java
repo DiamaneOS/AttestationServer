@@ -199,9 +199,6 @@ class AttestationProtocol {
         return -1;
     }
 
-    // Issue time and, for an initial pairing, the account the challenge was issued to (or -1).
-    record PendingChallenge(long issued, long userId) {}
-
     private static final int AUDITOR_APP_MINIMUM_VERSION = 89;
     private static final int OS_VERSION_MINIMUM = 140000;
     private static final int OS_PATCH_LEVEL_MINIMUM = 202505;
@@ -248,7 +245,6 @@ class AttestationProtocol {
         boolean hasPogoPins() {
             return DEVICE_PIXEL_TABLET.equals(name);
         }
-
     }
 
     static final ImmutableMap<String, DeviceInfo> fingerprintsNonStock = ImmutableMap
@@ -296,7 +292,6 @@ class AttestationProtocol {
                     new DeviceInfo(DEVICE_PIXEL_10_PRO_FOLD, 300, 300, false, OS_GRAPHENE))
             .put("D8F879D10419EDDC9FCDA6280718BE763F6BF12299E1F72DF3EA8AD8A8EB7F80",
                     new DeviceInfo(DEVICE_PIXEL_10A, 300, 300, false, OS_GRAPHENE))
-            // Non-stock devices require an explicit verified-boot key entry.
             .build();
     static final ImmutableMap<String, DeviceInfo> fingerprintsStock = ImmutableMap
             .<String, DeviceInfo>builder()
@@ -444,6 +439,8 @@ class AttestationProtocol {
     private static final byte[] GOOGLE_ROOT_CERTIFICATE_2 = readResource("google_root_2.der");
     private static final byte[] GOOGLE_ROOT_CERTIFICATE_3 = readResource("google_root_3.der");
     private static final byte[] GOOGLE_ROOT_CERTIFICATE_4 = readResource("google_root_4.der");
+    private static final byte[][] VALID_ROOTS = {GOOGLE_ROOT_CERTIFICATE_0, GOOGLE_ROOT_CERTIFICATE_1,
+        GOOGLE_ROOT_CERTIFICATE_2, GOOGLE_ROOT_CERTIFICATE_3, GOOGLE_ROOT_CERTIFICATE_4};
     static final byte[] DEFLATE_DICTIONARY_4 = readResource("deflate_dictionary_4.bin");
     static final byte[] DEFLATE_DICTIONARY_5 = readResource("deflate_dictionary_5.bin");
 
@@ -469,11 +466,9 @@ class AttestationProtocol {
         return FINGERPRINT_HASH_FUNCTION.hashBytes(certificate.getEncoded()).asBytes();
     }
 
-    // profile2Device and evidence are set for pairings without a manufacturer-rooted chain
     private record Verified(String device, String verifiedBootKey, byte[] verifiedBootHash,
             String osName, int osVersion, int osPatchLevel, int vendorPatchLevel, int bootPatchLevel,
-            int appVersion, int appVariant, int securityLevel, boolean attestKey,
-            PendingChallenge challenge, TrustConfig.Device profile2Device, Profile2.Evidence evidence) {
+            int appVersion, int appVariant, int securityLevel, boolean attestKey) {
 
         boolean hasPogoPins() {
             return DEVICE_PIXEL_TABLET.equals(device);
@@ -485,9 +480,14 @@ class AttestationProtocol {
         return (X509Certificate) CertificateFactory.getInstance("X.509").generateCertificate(in);
     }
 
+    static boolean isValidRoot(final Certificate certificate) throws GeneralSecurityException {
+        final byte[] encoded = certificate.getEncoded();
+        return Arrays.stream(VALID_ROOTS).anyMatch(v -> Arrays.equals(v, encoded));
+    }
+
     // Removes the leaf's challenge from the pending set, so no report can be used twice.
-    private static PendingChallenge consumeChallenge(final Certificate leaf,
-            final Cache<ByteBuffer, PendingChallenge> pendingChallenges) throws GeneralSecurityException {
+    private static void consumeChallenge(final Certificate leaf,
+            final Cache<ByteBuffer, Boolean> pendingChallenges) throws GeneralSecurityException {
         final byte[] challenge;
         try {
             challenge = ParsedAttestationRecord.createParsedAttestationRecord(
@@ -495,25 +495,21 @@ class AttestationProtocol {
         } catch (final IOException | ParsedAttestationRecord.KeyDescriptionMissingException e) {
             throw new GeneralSecurityException(e);
         }
-        final PendingChallenge pending = pendingChallenges.asMap().remove(ByteBuffer.wrap(challenge));
-        if (pending == null) {
+        if (pendingChallenges.asMap().remove(ByteBuffer.wrap(challenge)) == null) {
             throw new GeneralSecurityException("challenge not pending");
         }
-        return pending;
     }
 
-    private static Verified verifyStateless(final Certificate[] certificates,
-            final PendingChallenge pending, final boolean hasPersistentKey,
+    private static Verified verifyStateless(final Certificate[] certificates, final boolean hasPersistentKey,
             final byte[][] validRoots, final TrustConfig trust) throws GeneralSecurityException {
 
         verifyCertificateSignatures(certificates, hasPersistentKey);
 
         // check that the root certificate is a valid key attestation root
         final byte[] root = certificates[certificates.length - 1].getEncoded();
-        // otherwise only a profile 2 chain can be accepted
-        final boolean manufacturerRooted = Arrays.stream(validRoots).anyMatch(v -> Arrays.equals(v, root));
-        if (!manufacturerRooted) {
-            Profile2.checkChainShape(certificates);
+        if (!Arrays.stream(validRoots).anyMatch(v -> Arrays.equals(v, root))) {
+            OperationalLog.report("check refused: root certificate is not a valid key attestation root", null);
+            throw new GeneralSecurityException("root certificate is not a valid key attestation root");
         }
 
         final ParsedAttestationRecord attestation;
@@ -598,19 +594,11 @@ class AttestationProtocol {
         final RootOfTrust.VerifiedBootState verifiedBootState = rootOfTrust.verifiedBootState;
         final String verifiedBootKey = BaseEncoding.base16().encode(rootOfTrust.verifiedBootKey);
         final DeviceInfo device;
-        TrustConfig.Device profile2Device = null;
-        Profile2.Evidence evidence = null;
-        final TrustConfig.Device rootedDevice = manufacturerRooted ? trust.manufacturerRootedDevice(rootOfTrust,
-                verifiedBootKey, attestationSecurityLevelEnum) : null;
-        if (!manufacturerRooted) {
-            if (appVariant != AUDITOR_APP_VARIANT_RELEASE) {
-                throw new GeneralSecurityException("pairing without a manufacturer root requires the DiamaneOS Auditor");
-            }
-            evidence = profile2Evidence(attestation, rootOfTrust, verifiedBootKey);
-            profile2Device = Profile2.device(trust, evidence);
-            device = profile2Device.info();
-        } else if (rootedDevice != null) {
-            device = rootedDevice.info();
+        final TrustConfig.Device configured = verifiedBootState == RootOfTrust.VerifiedBootState.SELF_SIGNED ?
+                trust.device(verifiedBootKey, ParsedAttestationRecord.securityLevelToInt(attestationSecurityLevelEnum)) :
+                null;
+        if (configured != null) {
+            device = configured.info();
         } else if (verifiedBootState == RootOfTrust.VerifiedBootState.SELF_SIGNED) {
             if (attestationSecurityLevelEnum == ParsedAttestationRecord.SecurityLevel.STRONG_BOX) {
                 device = fingerprintsStrongBoxNonStock.get(verifiedBootKey);
@@ -789,26 +777,9 @@ class AttestationProtocol {
             throw new GeneralSecurityException("only initial key and attest key should have attestation extension");
         }
 
-        if (profile2Device != null && !attestKey) {
-            throw new GeneralSecurityException("missing pairing attest key");
-        }
-
         return new Verified(device.name, verifiedBootKey, verifiedBootHash, device.osName,
                 osVersion, osPatchLevel, vendorPatchLevel, bootPatchLevel, appVersion, appVariant,
-                ParsedAttestationRecord.securityLevelToInt(attestationSecurityLevelEnum), attestKey,
-                pending, profile2Device, evidence);
-    }
-
-    private static Profile2.Evidence profile2Evidence(final ParsedAttestationRecord attestation,
-            final RootOfTrust rootOfTrust, final String verifiedBootKey) {
-        final AuthorizationList teeEnforced = attestation.teeEnforced;
-        return new Profile2.Evidence(verifiedBootKey,
-                BaseEncoding.base16().encode(rootOfTrust.verifiedBootHash.orElse(new byte[0])),
-                rootOfTrust.deviceLocked, rootOfTrust.verifiedBootState,
-                ParsedAttestationRecord.securityLevelToInt(attestation.attestationSecurityLevel),
-                teeEnforced.osVersion.orElse(0), teeEnforced.osPatchLevel.orElse(0),
-                teeEnforced.vendorPatchLevel.orElse(0), teeEnforced.bootPatchLevel.orElse(0),
-                attestation.attestationVersion, attestation.keymasterVersion);
+                ParsedAttestationRecord.securityLevelToInt(attestationSecurityLevelEnum), attestKey);
     }
 
     // Only checks expiry beyond the initial certificate for the initial pairing since the
@@ -866,14 +837,14 @@ class AttestationProtocol {
     }
 
     private static void verify(final byte[] fingerprint,
-            final Cache<ByteBuffer, PendingChallenge> pendingChallenges, final long userId,
+            final Cache<ByteBuffer, Boolean> pendingChallenges, final long userId,
             final boolean paired, final ByteBuffer signedMessage, final byte[] signature,
             final Certificate[] attestationCertificates, final boolean userProfileSecure,
             final boolean accessibility, final boolean deviceAdmin,
             final boolean deviceAdminNonSystem, final boolean adbEnabled,
             final boolean addUsersWhenLocked, final boolean enrolledBiometrics,
             final boolean systemUser, final SecurityStateExt securityStateExt,
-            final TrustConfig trust, final ReleaseList releases)
+            final TrustConfig trust)
             throws GeneralSecurityException, IOException, SQLiteException {
         final String fingerprintHex = BaseEncoding.base16().encode(fingerprint);
         final byte[] currentFingerprint = getFingerprint(attestationCertificates[0]);
@@ -882,11 +853,11 @@ class AttestationProtocol {
             throw new GeneralSecurityException("must be authenticated with subscribeKey for initial verification");
         }
 
-        final PendingChallenge pending = consumeChallenge(attestationCertificates[0], pendingChallenges);
+        consumeChallenge(attestationCertificates[0], pendingChallenges);
 
         final SQLiteConnection conn = AttestationServer.getLocalAttestationConn();
-        // set once a paired profile 2 device has signed this report with its pinned key
-        boolean authenticatedProfile2 = false;
+        // set once a paired DiamaneOS phone has signed this report with its pinned key
+        boolean recordsFailure = false;
         try {
             conn.exec("BEGIN IMMEDIATE TRANSACTION");
 
@@ -899,7 +870,7 @@ class AttestationProtocol {
             int pinnedAppVersion = Integer.MAX_VALUE;
             int pinnedAppVariant = 0;
             int pinnedSecurityLevel = 1;
-            int pinnedTrustProfile = 1;
+            boolean retired = false;
             if (hasPersistentKey) {
                 try (final SQLiteStatement st = conn.prepare("""
                         SELECT
@@ -913,7 +884,6 @@ class AttestationProtocol {
                             pinnedAppVariant,
                             pinnedSecurityLevel,
                             userId,
-                            trustProfile,
                             retiredTime
                         FROM Devices WHERE fingerprint = ?""")) {
                     st.bind(1, fingerprint);
@@ -934,10 +904,7 @@ class AttestationProtocol {
                         if (userId != st.columnLong(9)) {
                             throw new GeneralSecurityException("wrong userId");
                         }
-                        pinnedTrustProfile = st.columnInt(10);
-                        if (!st.columnNull(11)) {
-                            throw new GeneralSecurityException("device retired");
-                        }
+                        retired = !st.columnNull(10);
                     } else {
                         throw new GeneralSecurityException(
                                 "Pairing data for this Auditee is missing. Cannot perform paired attestation.\n" +
@@ -947,7 +914,7 @@ class AttestationProtocol {
                 }
             }
 
-            // A paired device's report is authenticated before the other checks, so every
+            // A paired phone's report is authenticated before the other checks, so every
             // failure it reports can raise an alert.
             if (hasPersistentKey) {
                 final int chainOffset;
@@ -973,27 +940,20 @@ class AttestationProtocol {
                     throw new GeneralSecurityException("corrupt Auditor pinning data");
                 }
                 verifySignature(persistentCertificate.getPublicKey(), signedMessage, signature);
-                authenticatedProfile2 = pinnedTrustProfile == 2;
-                if (authenticatedProfile2 && releases == null) {
-                    throw new Profile2.ReleaseListUnavailableException();
-                }
+                recordsFailure = trust.device(BaseEncoding.base16().encode(pinnedVerifiedBootKey),
+                        pinnedSecurityLevel) != null;
             }
 
-            final Verified verified = verifyStateless(attestationCertificates, pending, hasPersistentKey,
-                    new byte[][]{GOOGLE_ROOT_CERTIFICATE_0, GOOGLE_ROOT_CERTIFICATE_1,
-                        GOOGLE_ROOT_CERTIFICATE_2, GOOGLE_ROOT_CERTIFICATE_3,
-                        GOOGLE_ROOT_CERTIFICATE_4,
-                    }, trust);
+            final Verified verified = verifyStateless(attestationCertificates, hasPersistentKey,
+                    VALID_ROOTS, trust);
             final byte[] verifiedBootKey = BaseEncoding.base16().decode(verified.verifiedBootKey);
-            final boolean profile2 = verified.profile2Device != null;
-            if (profile2 && releases == null) {
-                throw new Profile2.ReleaseListUnavailableException();
-            }
 
             final long now = System.currentTimeMillis();
-            String reviewFlags = null;
 
             if (hasPersistentKey) {
+                if (retired) {
+                    throw new GeneralSecurityException("device retired");
+                }
                 if (!Arrays.equals(verifiedBootKey, pinnedVerifiedBootKey)) {
                     throw new GeneralSecurityException("pinned verified boot key mismatch");
                 }
@@ -1017,12 +977,6 @@ class AttestationProtocol {
                 }
                 if (verified.securityLevel != pinnedSecurityLevel) {
                     throw new GeneralSecurityException("Security level mismatch");
-                }
-                if (profile2 != (pinnedTrustProfile == 2)) {
-                    throw new GeneralSecurityException("trust profile mismatch");
-                }
-                if (profile2) {
-                    Profile2.match(releases, verified.profile2Device, verified.evidence);
                 }
 
                 try (final SQLiteStatement update = conn.prepare("""
@@ -1090,19 +1044,6 @@ class AttestationProtocol {
                     update.step();
                 }
             } else {
-                if (profile2) {
-                    if (verified.challenge.userId() != userId) {
-                        throw new GeneralSecurityException("challenge was not issued to this account");
-                    }
-                    final long responseMs = now - verified.challenge.issued();
-                    Profile2.checkFreshness(responseMs, Profile2.CHALLENGE_LIFETIME_MS);
-                    Profile2.match(releases, verified.profile2Device, verified.evidence);
-                    reviewFlags = String.join(", ", Profile2.reviewFlags(attestationCertificates, responseMs));
-                    if (pendingDevices(conn, userId) >= AttestationServer.MAX_PENDING_DEVICES) {
-                        throw new GeneralSecurityException("too many phones waiting for approval");
-                    }
-                }
-
                 verifySignature(attestationCertificates[0].getPublicKey(), signedMessage, signature);
 
                 try (final SQLiteStatement insert = conn.prepare("""
@@ -1133,11 +1074,8 @@ class AttestationProtocol {
                             oemUnlockAllowed2,
                             verifiedTimeFirst,
                             verifiedTimeLast,
-                            userId,
-                            trustProfile,
-                            reviewFlags,
-                            pending
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""")) {
+                            userId
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""")) {
                     insert.bind(1, fingerprint);
                     insert.bind(2, encodeChain(DEFLATE_DICTIONARY_4, attestationCertificates));
                     insert.bind(3, verified.attestKey ? 1 : 0);
@@ -1183,12 +1121,6 @@ class AttestationProtocol {
                     insert.bind(25, now);
                     insert.bind(26, now);
                     insert.bind(27, userId);
-                    insert.bind(28, profile2 ? 2 : 1);
-                    if (reviewFlags != null) {
-                        insert.bind(29, reviewFlags);
-                    }
-                    // a profile 2 phone waits for the account holder's approval
-                    insert.bind(30, profile2 ? 1 : 0);
                     insert.step();
                 }
             }
@@ -1262,24 +1194,12 @@ class AttestationProtocol {
 
             conn.exec("COMMIT TRANSACTION");
         } catch (final GeneralSecurityException e) {
-            if (authenticatedProfile2) {
+            if (recordsFailure) {
                 recordFailure(conn, fingerprint, e.getMessage());
             }
             throw e;
         } finally {
             AttestationServer.rollbackIfNeeded(conn);
-        }
-    }
-
-    private static long pendingDevices(final SQLiteConnection conn, final long userId) throws SQLiteException {
-        final SQLiteStatement select = conn.prepare(
-                "SELECT count(*) FROM Devices WHERE userId = ? AND pending = 1 AND deletionTime IS NULL");
-        try {
-            select.bind(1, userId);
-            select.step();
-            return select.columnLong(0);
-        } finally {
-            select.close();
         }
     }
 
@@ -1356,15 +1276,14 @@ class AttestationProtocol {
     }
 
     static void verifySerialized(final byte[] attestationResult,
-            final Cache<ByteBuffer, PendingChallenge> pendingChallenges, final long userId, final boolean paired)
+            final Cache<ByteBuffer, Boolean> pendingChallenges, final long userId, final boolean paired)
             throws DataFormatException, GeneralSecurityException, IOException, SQLiteException {
-        verifySerialized(attestationResult, pendingChallenges, userId, paired, TrustConfig.get(),
-                ReleaseListStore.current());
+        verifySerialized(attestationResult, pendingChallenges, userId, paired, TrustConfig.get());
     }
 
     static void verifySerialized(final byte[] attestationResult,
-            final Cache<ByteBuffer, PendingChallenge> pendingChallenges, final long userId, final boolean paired,
-            final TrustConfig trust, final ReleaseList releases)
+            final Cache<ByteBuffer, Boolean> pendingChallenges, final long userId, final boolean paired,
+            final TrustConfig trust)
             throws DataFormatException, GeneralSecurityException, IOException, SQLiteException {
         final ByteBuffer deserializer = ByteBuffer.wrap(attestationResult);
         final byte version = deserializer.get();
@@ -1418,6 +1337,6 @@ class AttestationProtocol {
         verify(fingerprint, pendingChallenges, userId, paired, deserializer.asReadOnlyBuffer(), signature,
                 certificates, userProfileSecure, accessibility, deviceAdmin, deviceAdminNonSystem,
                 adbEnabled, addUsersWhenLocked, enrolledBiometrics, systemUser, securityStateExt,
-                trust, releases);
+                trust);
     }
 }

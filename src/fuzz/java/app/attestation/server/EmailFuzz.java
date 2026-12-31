@@ -21,9 +21,8 @@ import java.util.Enumeration;
 import java.util.List;
 import java.util.Set;
 
-// An alert address set through /api/configuration and text a phone controls (the failure reason
-// of a paired profile 2 phone and its review flags), sent through the alert dispatcher to an
-// in-memory transport.
+// An alert address set through /api/configuration and the failure reason of a paired phone, which
+// can hold text from its report, sent through the alert dispatcher to an in-memory transport.
 //
 // Invariants: an address the handler stores yields exactly one plain recipient, that address, and
 // no group. A sent message carries only the headers the dispatcher sets, with the fixed subjects,
@@ -35,12 +34,11 @@ public final class EmailFuzz {
     private static final Set<String> HEADERS = Set.of("Date", "From", "To", "Message-ID", "Subject",
             "MIME-Version", "Content-Type", "Content-Transfer-Encoding");
     private static final Set<String> SUBJECTS = Set.of("Devices provided invalid attestations",
-            "New phone waiting for approval", "Was the old phone reset?",
+            "Was the old phone reset?",
             "Devices failed to provide valid attestations within 48 hours");
     private static HttpHandler configuration;
     private static long aliceSession;
-    private static byte[] approved;
-    private static byte[] pending;
+    private static byte[] phone;
 
     public static void fuzzerInitialize() throws Exception {
         FuzzFixture.installTestRoot();
@@ -49,18 +47,11 @@ public final class EmailFuzz {
                 .getDeclaredConstructor();
         constructor.setAccessible(true);
         configuration = (HttpHandler) constructor.newInstance();
-        final Cache<ByteBuffer, AttestationProtocol.PendingChallenge> challenges = Caffeine.newBuilder().build();
-        final FuzzFixture first = new FuzzFixture("email p2", false);
-        final FuzzFixture second = new FuzzFixture("email p2 pending", false);
-        for (final FuzzFixture phone : List.of(first, second)) {
-            challenges.put(ByteBuffer.wrap(phone.challenge), new AttestationProtocol.PendingChallenge(
-                    System.currentTimeMillis() - 1000, FuzzDb.alice));
-            AttestationProtocol.verifySerialized(phone.message(), challenges, FuzzDb.alice, false,
-                    FuzzFixture.trust(), FuzzFixture.releases());
-        }
-        approved = first.fingerprint();
-        pending = second.fingerprint();
-        Profile2Handlers.approveDevice(FuzzDb.alice, approved);
+        final Cache<ByteBuffer, Boolean> challenges = Caffeine.newBuilder().build();
+        final FuzzFixture fixture = new FuzzFixture("email", FuzzFixture.Kind.DIAMANEOS);
+        challenges.put(ByteBuffer.wrap(fixture.challenge), true);
+        AttestationProtocol.verifySerialized(fixture.message(), challenges, FuzzDb.alice, false, FuzzFixture.trust());
+        phone = fixture.fingerprint();
         final var insert = FuzzDb.conn().prepare("INSERT INTO Sessions (userId, token, expiryTime) VALUES (?, ?, ?)");
         insert.bind(1, FuzzDb.alice).bind(2, ALICE_TOKEN).bind(3, Long.MAX_VALUE);
         insert.step();
@@ -72,8 +63,7 @@ public final class EmailFuzz {
     public static void fuzzerTestOneInput(final FuzzedDataProvider data) throws Exception {
         final String email = data.consumeString(120);
         // device text reaches the server as decoded UTF-8
-        final String reason = new String(data.consumeBytes(300), StandardCharsets.UTF_8);
-        final String flags = new String(data.consumeRemainingAsBytes(), StandardCharsets.UTF_8);
+        final String reason = new String(data.consumeRemainingAsBytes(), StandardCharsets.UTF_8);
         try {
             final byte[] body = Json.createObjectBuilder()
                     .add("verifyInterval", 21600)
@@ -105,16 +95,12 @@ public final class EmailFuzz {
             }
             final String address = stored.get(0).substring(0, stored.get(0).length() - 1);
 
-            // a failed check of the approved phone, and review flags on the pending one
+            // a failed check of the phone
             final var update = FuzzDb.conn().prepare(
                     "UPDATE Devices SET failureTimeLast = ?, failureReason = ? WHERE fingerprint = ?");
-            update.bind(1, System.currentTimeMillis()).bind(2, reason).bind(3, approved);
+            update.bind(1, System.currentTimeMillis()).bind(2, reason).bind(3, phone);
             update.step();
             update.close();
-            final var flag = FuzzDb.conn().prepare("UPDATE Devices SET reviewFlags = ? WHERE fingerprint = ?");
-            flag.bind(1, flags).bind(2, pending);
-            flag.step();
-            flag.close();
 
             RecordingTransport.sent.clear();
             FuzzDb.conn().exec("INSERT OR REPLACE INTO Configuration (key, value) VALUES " +
@@ -129,15 +115,15 @@ public final class EmailFuzz {
             final List<Message> sent = new ArrayList<>(RecordingTransport.sent);
             final InternetAddress expected = new InternetAddress(address);
             for (final Message message : sent) {
-                check(message, expected, reason, flags);
+                check(message, expected, reason);
             }
         } finally {
             FuzzDb.restore();
         }
     }
 
-    private static void check(final Message message, final InternetAddress expected, final String reason,
-            final String flags) throws Exception {
+    private static void check(final Message message, final InternetAddress expected, final String reason)
+            throws Exception {
         final ByteArrayOutputStream out = new ByteArrayOutputStream();
         message.writeTo(out);
         final MimeMessage parsed = new MimeMessage(RecordingTransport.session(),
@@ -170,11 +156,6 @@ public final class EmailFuzz {
             throw new AssertionError("failure reason not in the body unchanged: " + escape(reason)
                     + " body: " + escape(text));
         }
-        if (parsed.getSubject().startsWith("New phone") && !flags.isEmpty()
-                && !lines(text).contains(lines(flags))) {
-            throw new AssertionError("review flags not in the body unchanged: " + escape(flags)
-                    + " body: " + escape(text));
-        }
     }
 
     // Line ends as mail may rewrite them, the same on both sides of a comparison.
@@ -190,9 +171,9 @@ public final class EmailFuzz {
 
     public static List<byte[]> seeds() {
         return List.of(
-                "alice@example.com\nverified boot hash is not an official release\nfast-response".getBytes(StandardCharsets.UTF_8),
-                "\"a b\"@example.com\nreason\r\nBcc: x@example.com\nflags".getBytes(StandardCharsets.UTF_8),
-                "group: a@example.com, b@example.com;\nr\nf".getBytes(StandardCharsets.UTF_8),
-                "Alice <alice@example.com>\nr\nf".getBytes(StandardCharsets.UTF_8));
+                "alice@example.com\nOS patch level downgrade detected".getBytes(StandardCharsets.UTF_8),
+                "\"a b\"@example.com\nreason\r\nBcc: x@example.com".getBytes(StandardCharsets.UTF_8),
+                "group: a@example.com, b@example.com;\nr".getBytes(StandardCharsets.UTF_8),
+                "Alice <alice@example.com>\nr".getBytes(StandardCharsets.UTF_8));
     }
 }

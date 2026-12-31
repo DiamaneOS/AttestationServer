@@ -1,0 +1,128 @@
+PRAGMA foreign_keys=OFF;
+BEGIN TRANSACTION;
+CREATE TABLE Configuration (
+    key TEXT PRIMARY KEY NOT NULL,
+    value ANY NOT NULL
+) STRICT;
+INSERT INTO Configuration VALUES('releaseListSequence',7);
+INSERT INTO Configuration VALUES('emailLocal',1);
+INSERT INTO Configuration VALUES('emailFrom','alerts@example.invalid');
+CREATE TABLE Accounts (
+    userId INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+    username TEXT NOT NULL COLLATE NOCASE UNIQUE,
+    passwordHash BLOB NOT NULL,
+    passwordSalt BLOB NOT NULL,
+    subscribeKey BLOB NOT NULL,
+    creationTime INTEGER NOT NULL,
+    loginTime INTEGER NOT NULL,
+    verifyInterval INTEGER NOT NULL,
+    alertDelay INTEGER NOT NULL
+) STRICT;
+INSERT INTO Accounts VALUES(1,'fuzzalice',X'00',X'00',X'c02ab8fc096c8eb38b1404b950279da61265eb0fecede6a3b7f90c5772db5e4f',0,0,21600,172800);
+INSERT INTO Accounts VALUES(2,'fuzzbob',X'00',X'00',X'8ef968cdaba2eaa3c16219b59761f4c25c9795c84fa44c0d803742e6941af5e1',0,0,21600,172800);
+CREATE TABLE EmailAddresses (
+    userId INTEGER NOT NULL REFERENCES Accounts (userId) ON DELETE CASCADE,
+    address TEXT NOT NULL,
+    PRIMARY KEY (userId, address)
+) STRICT;
+INSERT INTO EmailAddresses VALUES(1,'alice@example.com');
+CREATE TABLE Sessions (
+    sessionId INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+    userId INTEGER NOT NULL REFERENCES Accounts (userId) ON DELETE CASCADE,
+    token BLOB NOT NULL,
+    expiryTime INTEGER NOT NULL
+) STRICT;
+CREATE TABLE Devices (
+    fingerprint BLOB NOT NULL PRIMARY KEY,
+    pinnedCertificates BLOB NOT NULL,
+    attestKey INTEGER NOT NULL CHECK (attestKey in (0, 1)),
+    pinnedVerifiedBootKey BLOB NOT NULL,
+    verifiedBootHash BLOB,
+    pinnedOsVersion INTEGER NOT NULL,
+    pinnedOsPatchLevel INTEGER NOT NULL,
+    pinnedVendorPatchLevel INTEGER,
+    pinnedBootPatchLevel INTEGER,
+    pinnedAppVersion INTEGER NOT NULL,
+    pinnedAppVariant INTEGER NOT NULL CHECK (pinnedAppVariant in (0, 1, 2, 3)),
+    pinnedSecurityLevel INTEGER NOT NULL,
+    userProfileSecure INTEGER NOT NULL CHECK (userProfileSecure in (0, 1)),
+    enrolledBiometrics INTEGER NOT NULL CHECK (enrolledBiometrics in (0, 1)),
+    accessibility INTEGER NOT NULL CHECK (accessibility in (0, 1)),
+    deviceAdmin INTEGER NOT NULL CHECK (deviceAdmin in (0, 1, 2)),
+    adbEnabled INTEGER NOT NULL CHECK (adbEnabled in (0, 1)),
+    addUsersWhenLocked INTEGER NOT NULL CHECK (addUsersWhenLocked in (0, 1)),
+    oemUnlockAllowed INTEGER NOT NULL CHECK (oemUnlockAllowed in (0, 1)),
+    systemUser INTEGER NOT NULL CHECK (systemUser in (0, 1)),
+    autoRebootSeconds INTEGER CHECK (autoRebootSeconds == -2 OR autoRebootSeconds == 0 OR autoRebootSeconds >= 20),
+    portSecurityMode INTEGER CHECK (portSecurityMode == -2 OR portSecurityMode >= 0),
+    userCount INTEGER CHECK (userCount == -2 OR userCount >= 1),
+    oemUnlockAllowed2 INTEGER CHECK (oemUnlockAllowed2 == -2 OR oemUnlockAllowed2 in (0, 1)),
+    verifiedTimeFirst INTEGER NOT NULL,
+    verifiedTimeLast INTEGER NOT NULL,
+    expiredTimeLast INTEGER,
+    failureTimeLast INTEGER,
+    failureAlertTime INTEGER,
+    userId INTEGER NOT NULL REFERENCES Accounts (userId) ON DELETE CASCADE,
+    deletionTime INTEGER,
+    trustProfile INTEGER NOT NULL DEFAULT 1 CHECK (trustProfile in (1, 2)),
+    reviewFlags TEXT,
+    failureReason TEXT,
+    retiredTime INTEGER,
+    retireSuggestedTime INTEGER,
+    pending INTEGER NOT NULL DEFAULT 0 CHECK (pending in (0, 1)),
+    pendingNoticeTime INTEGER,
+    failureAlertReason TEXT
+) STRICT;
+INSERT INTO Devices VALUES(X'a8839e3cf5922965554dd469e59ffc0da7a2738b92d7e0c5d94f626e5367f41b',X'63aa071644d540ac406065050fa52b2b78489d9d8ee4bcd2bf45b232787137cf65d5bed91dec6b3c4e4c148a353ab12ce0fe01f3137d4bee4d945ecd6c929bf7ffc5c67b09cb579eb070f067fa59c1bdedc8d379cfdb32b51637317a1b3431ba635959618c363dad0c1493077a5e878b91114ab1286c695b5bb037e1e92ca7be8949ff8af3cfffe13c1c2654dc9432d5f96ad223ce355b59180cbcf6b7babab1b8183819ca1848b188a4a4eaa56426e626e6a5e617c367a199943f81a6a117e94cfa64241abd224bd851a15757ecf384992ff4262769f365df94aaaee5667a6bd0388ff00a0ad439e82c93ea59d3597b52afa64bd807a4fdbc7ef575fbb3675f0c9cb74dfea816bc68e319f01c34d023c26bd7841f0f796832e3e6b4a5d6591ece57176c587667d16bc6f92f1e5db0f47f7e183207cd3443003a072d5e049d8336d5e885ce410359d8565eae2b9aacdaf3fe14d775dbab4d2f96ea1e70b4ab39e951fdd9c52beea20d0b5b2c2750c9a354e74e330d6be579c681bc77bff9cd5f91dd2a5db9b3c570ee9e2993988b5a02c089af1c8865075d026c6ab461dea566eefb4bc0f29d4cf6f569d32354baf8764cff58bb4130b677d984b41f6fd2cdccd6696f3afca7e5e9d6bfbdc7d419afbd956a393365d9eef957ef5edfe1054c801ec084e582510e37311aa0254005a098cc4027c0d904d6410c9ad4075d01b172d1c5bc030f7d79e43b0f9474e76cba2fc1f6e1aac9bfee865f0caaa73f2a3a6f675290ce4edf50e93dfdd5ba3daa73efbfed97f95cbdaf94bf46a95ea8964b7861cb1b3e462703d0da94c6a7832eeddd70e9df7ad33bed91fbaa3d258b3ef479195ffadb6c5c2b3d6f4ae5ec2dcf436b7d57856517ff609dfdd8c3d8a0f085d4c2b55be6337c6f568d08b668f651e94f4d35592c642080775d2d649581778a86b71083207749cc07efe3f6aa9aa5fd21a71ff13fbf619baba16aa1cced0d0ce5cbb78a16c9ef50e97d3fedf7b2ab5c731eaf9698505912dca5e8156355d25a1f160200',1,X'6a347b9a97058c65d567183f5066f9d7d5eb87e6e6f43043b693f12653a2b1cc',X'13adac57c754e13498d996a53b6a4843d5a0b0a6dca2eb019fe8e2d0394fe7c3',170000,202610,20261005,20261005,9202,0,1,1,0,0,0,0,0,0,0,NULL,NULL,NULL,NULL,1798710544296,1798710544303,NULL,NULL,NULL,1,NULL,2,'',NULL,NULL,NULL,0,NULL,NULL);
+INSERT INTO Devices VALUES(X'a7b4cf8694e0006be344e7c39218ee463345e5095daebb4a6c8103064829d9ee',X'63aa0316445540ac406065050fa52b2b78489d9dcec87fcbc516f56ce2b48653172fb84ffdd852152e7046e366adb1f63ac9d9062607238fdc6cbacb107572e9deafd1ff8d5f5ced9bf2c8c947eaaa6b8fba52dbfcc2a6d98b9b18bd0d9a18ddb1acac30469b9e56068ac9033dafc3c5c808a55814f6ec9b2f28b9824787d52dd4a6d6b860c914f1dfee6231e9d73b9cce1d5b616f7c9285c1c06b7fabab1b8b8b8193a18c81148b484aaa5e4a66626e625e6a7e317c169a49f913681a7a91cea44f46a2d12bb2841d157a75c53e4f98f9426f7292365ff64da9ea5a6ea6b7068df308afa0409d83ce32a99e359db527f56aba847d40dacfeb575fb73f7bf6c5c079dbe48f6ac18b369e01cf41033d22bc764df8f1908726336e4e5b6a9de5e17c75c186657716bd669cffe2d1054bffe7872173d04c3304a073d0e245d03968538d5ee81c349085658e926bf64415a9c91287bad336a4fc90b7aa73b918f466435252e30a2b916d12f75d8341739446070f05192b946e672cf03d7a9c5fedd09fc3f16c022f13774ee2f07b3125690338ed9501b1eca04b7fda5f22d3cbacbf36ec4ae75e10cff65d1bd806a82efcf33baffc81647edccb4b266b7bdd35a64ee13fe9ceb841f960d42bbe834e416a0c952f38c31744e89ac865fc06a63f0f60ba72c128869b180dd0d29f02504c66a0d3df6c02cb20064de27367307061523055abcbd5694ff87bde21645aa4a66d39cbb594452fbc352ab3791e3f0930ded6c6a460b0c6febe92f8b580ebca9b6c2e1c0a7c363deaeb61a7af4f6c12dd9cd2387f5fe8812ca832687c3ae892dea453768145f165cbabe6acaab0e6f6bb65a39954b5696bdfd5cf058f8e4a751aff2e8b0c0b8f666a9d96787745d0e4fedbf395450e6c673bf7ebe993dc54dba4953fed170b1908e05d550b09424dd574cfa842ef9ae2fc73cedfbd3bd8824de394fb575e720f98c61ba4f4f0db5e2685947577ce331c9c3625b7fdfa72be0da7b78bf22f6c9479e2acf1baaa503cd8f0573d00',1,X'6a347b9a97058c65d567183f5066f9d7d5eb87e6e6f43043b693f12653a2b1cc',X'13adac57c754e13498d996a53b6a4843d5a0b0a6dca2eb019fe8e2d0394fe7c3',170000,202610,20261005,20261005,9202,0,1,1,0,0,0,0,0,0,0,NULL,NULL,NULL,NULL,1798710544310,1798710544310,NULL,NULL,NULL,1,NULL,2,'',NULL,NULL,NULL,1,NULL,NULL);
+INSERT INTO Devices VALUES(X'f64f1d78925e57e03a8668918167eebfc114e012e2334c60d016980ed72af7a7',X'63520317504d8c2b2025a42043cbca0b9ad57c5bbb9effe76bb857c6c68a32451464286320051efbe711f64ead5470440ce128383b1a1a0a80d31c0b370f3b742a1a3e81c0833c81c06dc009126413660a0d0697aea606e6c0d6a791b19121b8770ee29a42b934b113c76c85f22de542bffb76d1ac5c36452f5ab2ceb1f72d582bfdb35bf44bf085d31c9b0e1f1470b5e4fcf6f6d5c19f271e18aef0d8e9b842333866fa831a75c97de7b68869f21a54be7bf853f0ccb3fb0d9622371687579bfcfd2b6217f73967baf0f135052b0e09ae5eec64e04068208d0da91c0832daadf3dbcd79f69d6b8d2bf952d31e9838be72409970ca603048653270b9dff379bf3cd7c44ad926ef5d25a959cc7f36be7925f0e871ee8a65eac705dd66e8cbb04db50fd2bdf1246cce9740e789cf990c19bad84e0b76b994062f5be5e612d1b99591cfd2aafed759b762f1193b6537b7ff3799cab3eedb07562ebb9607ac777e75abb9b12a8c8ec48cd6a4a335e9e848cce8480cf6911800',1,X'64def0828ff5d3eac65c3f5cef46c1d855fe0a5d8525e90fb94fc3dba9988c87',X'13adac57c754e13498d996a53b6a4843d5a0b0a6dca2eb019fe8e2d0394fe7c3',170000,202610,20261005,20261005,9202,0,2,1,0,0,0,0,0,0,0,NULL,NULL,NULL,NULL,1798710544317,1798710544322,NULL,NULL,NULL,1,NULL,1,NULL,NULL,NULL,NULL,0,NULL,NULL);
+CREATE TABLE Attestations (
+    id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+    fingerprint BLOB NOT NULL REFERENCES Devices (fingerprint) ON DELETE CASCADE,
+    time INTEGER NOT NULL,
+    strong INTEGER NOT NULL CHECK (strong in (0, 1)),
+    osVersion INTEGER NOT NULL,
+    osPatchLevel INTEGER NOT NULL,
+    vendorPatchLevel INTEGER,
+    bootPatchLevel INTEGER,
+    verifiedBootHash BLOB,
+    appVersion INTEGER NOT NULL,
+    userProfileSecure INTEGER NOT NULL CHECK (userProfileSecure in (0, 1)),
+    enrolledBiometrics INTEGER NOT NULL CHECK (enrolledBiometrics in (0, 1)),
+    accessibility INTEGER NOT NULL CHECK (accessibility in (0, 1)),
+    deviceAdmin INTEGER NOT NULL CHECK (deviceAdmin in (0, 1, 2)),
+    adbEnabled INTEGER NOT NULL CHECK (adbEnabled in (0, 1)),
+    addUsersWhenLocked INTEGER NOT NULL CHECK (addUsersWhenLocked in (0, 1)),
+    oemUnlockAllowed INTEGER NOT NULL CHECK (oemUnlockAllowed in (0, 1)),
+    systemUser INTEGER NOT NULL CHECK (systemUser in (0, 1)),
+    autoRebootSeconds INTEGER CHECK (autoRebootSeconds == -2 OR autoRebootSeconds == 0 OR autoRebootSeconds >= 20),
+    portSecurityMode INTEGER CHECK (portSecurityMode == -2 OR portSecurityMode >= 0),
+    userCount INTEGER CHECK (userCount == -2 OR userCount >= 1),
+    oemUnlockAllowed2 INTEGER CHECK (oemUnlockAllowed2 == -2 OR oemUnlockAllowed2 in (0, 1))
+) STRICT;
+INSERT INTO Attestations VALUES(1,X'a8839e3cf5922965554dd469e59ffc0da7a2738b92d7e0c5d94f626e5367f41b',1798710544296,0,170000,202610,20261005,20261005,X'13adac57c754e13498d996a53b6a4843d5a0b0a6dca2eb019fe8e2d0394fe7c3',9202,1,0,0,0,0,0,0,0,NULL,NULL,NULL,NULL);
+INSERT INTO Attestations VALUES(2,X'a8839e3cf5922965554dd469e59ffc0da7a2738b92d7e0c5d94f626e5367f41b',1798710544303,1,170000,202610,20261005,20261005,X'13adac57c754e13498d996a53b6a4843d5a0b0a6dca2eb019fe8e2d0394fe7c3',9202,1,0,0,0,0,0,0,0,NULL,NULL,NULL,NULL);
+INSERT INTO Attestations VALUES(3,X'a7b4cf8694e0006be344e7c39218ee463345e5095daebb4a6c8103064829d9ee',1798710544310,0,170000,202610,20261005,20261005,X'13adac57c754e13498d996a53b6a4843d5a0b0a6dca2eb019fe8e2d0394fe7c3',9202,1,0,0,0,0,0,0,0,NULL,NULL,NULL,NULL);
+INSERT INTO Attestations VALUES(4,X'f64f1d78925e57e03a8668918167eebfc114e012e2334c60d016980ed72af7a7',1798710544317,0,170000,202610,20261005,20261005,X'13adac57c754e13498d996a53b6a4843d5a0b0a6dca2eb019fe8e2d0394fe7c3',9202,1,0,0,0,0,0,0,0,NULL,NULL,NULL,NULL);
+INSERT INTO Attestations VALUES(5,X'f64f1d78925e57e03a8668918167eebfc114e012e2334c60d016980ed72af7a7',1798710544322,1,170000,202610,20261005,20261005,X'13adac57c754e13498d996a53b6a4843d5a0b0a6dca2eb019fe8e2d0394fe7c3',9202,1,0,0,0,0,0,0,0,NULL,NULL,NULL,NULL);
+DELETE FROM sqlite_sequence;
+INSERT INTO sqlite_sequence VALUES('Accounts',2);
+INSERT INTO sqlite_sequence VALUES('Attestations',5);
+CREATE INDEX Accounts_loginTime
+ON Accounts (loginTime);
+CREATE INDEX Sessions_expiryTime
+ON Sessions (expiryTime);
+CREATE INDEX Sessions_userId
+ON Sessions (userId);
+CREATE INDEX Devices_userId_verifiedTimeFirst
+ON Devices (userId, verifiedTimeFirst);
+CREATE INDEX Devices_userId_verifiedTimeLast_deletionTimeNull
+ON Devices (userId, verifiedTimeLast) WHERE deletionTime IS NULL;
+CREATE INDEX Devices_deletionTime
+ON Devices (deletionTime) WHERE deletionTime IS NOT NULL;
+CREATE INDEX Devices_verifiedTimeLast_deletionTimeNull
+ON Devices (verifiedTimeLast) WHERE deletionTime IS NULL;
+CREATE INDEX Attestations_fingerprint_id
+ON Attestations (fingerprint, id);
+COMMIT;
+PRAGMA user_version = 19;

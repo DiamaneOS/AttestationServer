@@ -104,32 +104,21 @@ class AttestationServer {
         "(hello|attestation|security|postmaster)@diamaneos\\.de"
     };
 
-    private static final Cache<ByteBuffer, AttestationProtocol.PendingChallenge> pendingChallenges = Caffeine.newBuilder()
+    private static final Cache<ByteBuffer, Boolean> pendingChallenges = Caffeine.newBuilder()
             .expireAfterWrite(1, TimeUnit.MINUTES)
             .maximumSize(1000000)
-            .build();
-
-    // Challenges bound to an account for an initial pairing, limited per account and hour.
-    static final int MAX_ACCOUNT_CHALLENGES_PER_HOUR = 10;
-    private static final Cache<Long, java.util.concurrent.atomic.AtomicInteger> accountChallenges =
-            Caffeine.newBuilder()
-            .expireAfterWrite(1, TimeUnit.HOURS)
-            .maximumSize(100000)
             .build();
 
     // A device that stopped checking in for two intervals while a newer device on the same account
     // started after it. The account holder is asked whether the old phone was reset.
     static final String RETIRE_SUGGESTED = """
-            (Devices.retiredTime IS NULL AND Devices.deletionTime IS NULL AND Devices.pending = 0
+            (Devices.retiredTime IS NULL AND Devices.deletionTime IS NULL
             AND Devices.verifiedTimeLast < ?1 - (SELECT verifyInterval FROM Accounts
                 WHERE Accounts.userId = Devices.userId) * 2000
             AND EXISTS (SELECT 1 FROM Devices AS Newer WHERE Newer.userId = Devices.userId
-                AND Newer.fingerprint != Devices.fingerprint AND Newer.retiredTime IS NULL AND Newer.deletionTime IS NULL AND Newer.pending = 0
+                AND Newer.fingerprint != Devices.fingerprint
+                AND Newer.retiredTime IS NULL AND Newer.deletionTime IS NULL
                 AND Newer.verifiedTimeFirst > Devices.verifiedTimeLast))""";
-
-    // Profile 2 phones the account holder has not approved yet, limited so a leaked subscribe key
-    // cannot flood the account.
-    static final int MAX_PENDING_DEVICES = 3;
 
     static SQLiteConnection open(final File db) throws SQLiteException {
         final SQLiteConnection conn = new SQLiteConnection(db).open();
@@ -279,13 +268,9 @@ class AttestationServer {
                 failureAlertTime INTEGER,
                 userId INTEGER NOT NULL REFERENCES Accounts (userId) ON DELETE CASCADE,
                 deletionTime INTEGER,
-                trustProfile INTEGER NOT NULL DEFAULT 1 CHECK (trustProfile in (1, 2)),
-                reviewFlags TEXT,
                 failureReason TEXT,
                 retiredTime INTEGER,
                 retireSuggestedTime INTEGER,
-                pending INTEGER NOT NULL DEFAULT 0 CHECK (pending in (0, 1)),
-                pendingNoticeTime INTEGER,
                 failureAlertReason TEXT
             ) STRICT;
 
@@ -355,6 +340,16 @@ class AttestationServer {
                 System.exit(1);
             }
 
+            // An older database can hold phones paired without a trusted root, marked with trustProfile 2. They
+            // cannot pass a check, so they are retired: no alerts, and the record stays until it expires.
+            try (final SQLiteStatement selectTrustProfile = conn.prepare(
+                    "SELECT 1 FROM pragma_table_info('Devices') WHERE name = 'trustProfile'")) {
+                if (selectTrustProfile.step()) {
+                    conn.exec("UPDATE Devices SET retiredTime = " + System.currentTimeMillis() +
+                            " WHERE trustProfile = 2 AND retiredTime IS NULL");
+                }
+            }
+
             logger.info("Finished database setup for " + database);
         }
     }
@@ -398,11 +393,8 @@ class AttestationServer {
             server.createContext("/api/account.png", new AccountQrHandler());
             server.createContext("/api/configuration", new ConfigurationHandler());
             server.createContext("/api/delete-device", new DeleteDeviceHandler());
-            server.createContext("/api/retire-device", new Profile2Handlers.RetireDeviceHandler());
-            server.createContext("/api/approve-device", new Profile2Handlers.PendingDeviceHandler(true));
-            server.createContext("/api/reject-device", new Profile2Handlers.PendingDeviceHandler(false));
-            server.createContext("/api/enroll-link", new Profile2Handlers.EnrollLinkHandler());
-            server.createContext("/releases.json", new Profile2Handlers.ReleaseListHandler());
+            server.createContext("/api/retire-device", new DiamaneOSHandlers.RetireDeviceHandler());
+            server.createContext("/api/enroll-link", new DiamaneOSHandlers.EnrollLinkHandler());
             server.createContext("/api/devices.json", new DevicesHandler());
             server.createContext("/api/attestation-history.json", new AttestationHistoryHandler());
             server.createContext("/auditor/challenge", new ChallengeHandler());
@@ -1188,13 +1180,10 @@ class AttestationServer {
                     verifiedTimeLast,
                     (SELECT min(id) FROM Attestations WHERE Attestations.fingerprint = Devices.fingerprint),
                     (SELECT max(id) FROM Attestations WHERE Attestations.fingerprint = Devices.fingerprint),
-                    trustProfile,
-                    reviewFlags,
                     failureTimeLast,
                     failureReason,
                     retiredTime,
-                    %s,
-                    pending
+                    %s
                 FROM Devices WHERE userId is ?2 AND deletionTime IS NULL
                 ORDER BY retiredTime IS NOT NULL, verifiedTimeFirst""".formatted(RETIRE_SUGGESTED))) {
             select.bind(1, System.currentTimeMillis());
@@ -1210,6 +1199,9 @@ class AttestationServer {
                         certificates.add(convertToPem(pinnedCertificate.getEncoded()));
                     }
                     device.add("pinnedCertificates", certificates);
+                    if (!AttestationProtocol.isValidRoot(pinnedCertificates[pinnedCertificates.length - 1])) {
+                        device.add("invalidRoot", true);
+                    }
                 } catch (final DataFormatException | GeneralSecurityException e) {
                     throw new IOException(e);
                 }
@@ -1230,33 +1222,28 @@ class AttestationServer {
                     }
                 }
                 if (info == null) {
-                    final List<TrustConfig.Device> configured;
+                    final TrustConfig.Device configured;
                     try {
-                        configured = TrustConfig.get().devicesFor(verifiedBootKey, pinnedSecurityLevel);
+                        configured = TrustConfig.get().device(verifiedBootKey, pinnedSecurityLevel);
                     } catch (final GeneralSecurityException e) {
                         throw new IOException(e);
                     }
-                    if (!configured.isEmpty()) {
-                        info = configured.get(0).info();
+                    if (configured != null) {
+                        info = configured.info();
                     }
                 }
                 device.add("osName", info != null ? info.osName() : "Unknown (legacy device)");
                 device.add("name", info != null ? info.name() : "Unknown (legacy device)");
-                device.add("trustProfile", select.columnInt(28));
-                if (!select.columnNull(29) && !select.columnString(29).isEmpty()) {
-                    device.add("reviewFlags", select.columnString(29));
-                }
-                if (!select.columnNull(30)) {
-                    device.add("failureTimeLast", select.columnLong(30));
-                    if (!select.columnNull(31)) {
-                        device.add("failureReason", select.columnString(31));
+                if (!select.columnNull(28)) {
+                    device.add("failureTimeLast", select.columnLong(28));
+                    if (!select.columnNull(29)) {
+                        device.add("failureReason", select.columnString(29));
                     }
                 }
-                if (!select.columnNull(32)) {
-                    device.add("retiredTime", select.columnLong(32));
+                if (!select.columnNull(30)) {
+                    device.add("retiredTime", select.columnLong(30));
                 }
-                device.add("retireSuggested", select.columnInt(33) != 0);
-                device.add("pending", select.columnInt(34) != 0);
+                device.add("retireSuggested", select.columnInt(31) != 0);
                 if (!select.columnNull(4)) {
                     device.add("verifiedBootHash", select.columnString(4));
                 }
@@ -1447,62 +1434,11 @@ class AttestationServer {
         return attestations.build();
     }
 
-    // Returns the account for "Auditor <userId> <subscribeKey>", or -1 without a valid one.
-    private static long authenticateSubscribeKey(final String authorization) throws SQLiteException {
-        final String[] tokens = authorization.split(" ");
-        if (tokens.length != 3 || !tokens[0].equals("Auditor")) {
-            return -1;
-        }
-        final long userId;
-        final byte[] subscribeKey;
-        try {
-            userId = Long.parseLong(tokens[1]);
-            subscribeKey = BaseEncoding.base64().decode(tokens[2]);
-        } catch (final IllegalArgumentException e) {
-            return -1;
-        }
-        final SQLiteConnection conn = getLocalAttestationConn();
-        final SQLiteStatement select = conn.prepare("SELECT subscribeKey FROM Accounts WHERE userId = ?");
-        try {
-            select.bind(1, userId);
-            if (select.step() && MessageDigest.isEqual(subscribeKey, select.columnBlob(0))) {
-                return userId;
-            }
-            return -1;
-        } finally {
-            select.close();
-        }
-    }
-
-    static boolean allowAccountChallenge(final long userId) {
-        return accountChallenges.get(userId, k -> new java.util.concurrent.atomic.AtomicInteger())
-                .incrementAndGet() <= MAX_ACCOUNT_CHALLENGES_PER_HOUR;
-    }
-
     private static class ChallengeHandler extends AppPostHandler {
         @Override
-        public void handlePost(final HttpExchange exchange) throws IOException, SQLiteException {
-            // An initial pairing can bind its challenge to the account (trust profile 2 requires it)
-            long userId = -1;
-            String authorization = null;
-            try {
-                authorization = getRequestHeaderValue(exchange, "Authorization");
-            } catch (final GeneralSecurityException e) {}
-            if (authorization != null) {
-                userId = authenticateSubscribeKey(authorization);
-                if (userId == -1) {
-                    exchange.sendResponseHeaders(403, -1);
-                    return;
-                }
-                if (!allowAccountChallenge(userId)) {
-                    exchange.sendResponseHeaders(429, -1);
-                    return;
-                }
-            }
-
+        public void handlePost(final HttpExchange exchange) throws IOException {
             final byte[] challenge = AttestationProtocol.generateRandomToken();
-            pendingChallenges.put(ByteBuffer.wrap(challenge),
-                    new AttestationProtocol.PendingChallenge(System.currentTimeMillis(), userId));
+            pendingChallenges.put(ByteBuffer.wrap(challenge), true);
 
             final byte[] challengeMessage =
                     Bytes.concat(new byte[]{AttestationProtocol.PROTOCOL_VERSION},
@@ -1577,14 +1513,8 @@ class AttestationServer {
 
             final byte[] attestationResult = attestation.toByteArray();
 
-            ReleaseListStore.refresh();
             try {
                 AttestationProtocol.verifySerialized(attestationResult, pendingChallenges, userId, subscribeKey == null);
-            } catch (final Profile2.ReleaseListUnavailableException e) {
-                logger.log(Level.SEVERE, "no release list loaded", e);
-                OperationalLog.report("no release list loaded", null);
-                exchange.sendResponseHeaders(503, -1);
-                return;
             } catch (final BufferUnderflowException | NegativeArraySizeException |
                     DataFormatException | GeneralSecurityException e) {
                 logger.log(Level.WARNING, "invalid request", e);

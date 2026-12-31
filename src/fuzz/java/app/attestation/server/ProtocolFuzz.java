@@ -17,21 +17,19 @@ import java.util.Set;
 import java.util.zip.DataFormatException;
 
 // The attestation message as /auditor/verify receives it, against a database with two accounts,
-// a pinned profile 1 phone and a pinned, approved profile 2 phone.
+// a pinned listed phone and a pinned DiamaneOS phone.
 //
 // Input: one mode byte, then the message. Mode bit 0: paired request (no subscribe key). Bit 1:
-// the request names the second account. Bit 2: the challenge was issued to the requesting account.
-// The harness marks the challenge in the leaf pending, so mutated reports reach the checks behind it.
+// the request names the second account. The harness marks the challenge in the leaf pending, so
+// mutated reports reach the checks behind it.
 //
 // Invariants: only the exceptions the handler answers with 400 escape. An accepted report has a
-// signed part equal to one the fixture made. A pinned phone's chain, keys, account, profile and
+// signed part equal to one the fixture made. A pinned phone's chain, keys, account and
 // first time never change, and its versions never go down. A paired check is accepted only for
 // the account the phone belongs to.
 public final class ProtocolFuzz {
-    private static final Cache<ByteBuffer, AttestationProtocol.PendingChallenge> challenges =
-            Caffeine.newBuilder().build();
+    private static final Cache<ByteBuffer, Boolean> challenges = Caffeine.newBuilder().build();
     private static TrustConfig trust;
-    private static ReleaseList releases;
     private static final Set<ByteBuffer> signedParts = new HashSet<>();
     private static final List<byte[]> pinned = new ArrayList<>();
     private static final List<List<String>> pinnedRows = new ArrayList<>();
@@ -39,7 +37,7 @@ public final class ProtocolFuzz {
     private static final List<byte[]> seeds = new ArrayList<>();
 
     private static final String PINNED_COLUMNS = """
-            SELECT hex(pinnedCertificates), hex(pinnedVerifiedBootKey), userId, trustProfile,
+            SELECT hex(pinnedCertificates), hex(pinnedVerifiedBootKey), userId,
                 verifiedTimeFirst, attestKey, pinnedAppVariant FROM Devices WHERE fingerprint = ?""";
     private static final String[] MONOTONIC = {"pinnedOsVersion", "pinnedOsPatchLevel",
             "coalesce(pinnedVendorPatchLevel, 0)", "coalesce(pinnedBootPatchLevel, 0)", "pinnedAppVersion"};
@@ -48,19 +46,15 @@ public final class ProtocolFuzz {
         FuzzFixture.installTestRoot();
         FuzzDb.setup();
         trust = FuzzFixture.trust();
-        releases = FuzzFixture.releases();
         if (!java.util.Arrays.equals(FuzzFixture.testRootEncoded(), testRootSeenByServer())) {
             throw new IllegalStateException("test root not on the classpath ahead of the bundled roots");
         }
 
-        final FuzzFixture p1 = new FuzzFixture("p1 pinned", true);
-        final FuzzFixture p2 = new FuzzFixture("p2 pinned", false);
-        accept(0x04, p1.message());
-        accept(0x04, p2.message());
-        if (!Profile2Handlers.approveDevice(FuzzDb.alice, p2.fingerprint())) {
-            throw new IllegalStateException("profile 2 phone not approved");
-        }
-        for (final FuzzFixture phone : List.of(p1, p2)) {
+        final FuzzFixture listed = new FuzzFixture("listed pinned", FuzzFixture.Kind.LISTED);
+        final FuzzFixture diamaneos = new FuzzFixture("pinned", FuzzFixture.Kind.DIAMANEOS);
+        accept(0x00, listed.message());
+        accept(0x00, diamaneos.message());
+        for (final FuzzFixture phone : List.of(listed, diamaneos)) {
             pinned.add(phone.fingerprint());
             pinnedRows.add(FuzzDb.rows(PINNED_COLUMNS, phone.fingerprint()));
         }
@@ -70,12 +64,12 @@ public final class ProtocolFuzz {
         }
 
         // first pairings
-        seed(0x04, new FuzzFixture("p1 new", true).message(), true);
-        seed(0x04, new FuzzFixture("p2 new", false).message(), true);
-        seed(0x06, new FuzzFixture("p1 new bob", true).message(), true);
-        seed(0x00, new FuzzFixture("p2 unbound", false).message(), false);
+        seed(0x00, new FuzzFixture("listed new", FuzzFixture.Kind.LISTED).message(), true);
+        seed(0x00, new FuzzFixture("new", FuzzFixture.Kind.DIAMANEOS).message(), true);
+        seed(0x02, new FuzzFixture("new bob", FuzzFixture.Kind.DIAMANEOS).message(), true);
+        seed(0x00, new FuzzFixture("own root", FuzzFixture.Kind.OWN_ROOT).message(), false);
         // later checks, accepted and refused
-        for (final FuzzFixture phone : List.of(p1, p2)) {
+        for (final FuzzFixture phone : List.of(listed, diamaneos)) {
             phone.nextCheck();
             seed(0x01, phone.message(), true);
             seed(0x03, phone.message(), false);
@@ -92,13 +86,10 @@ public final class ProtocolFuzz {
             seed(0x01, phone.message(), false);
             phone.locked = true;
         }
-        p2.nextCheck();
-        p2.bootHash = FuzzFixture.RELEASE_2;
-        p2.osPatchLevel = 202611;
-        seed(0x01, p2.message(), true);
-        p2.nextCheck();
-        p2.bootHash = FuzzFixture.sha256("fuzz test unpublished build");
-        seed(0x01, p2.message(), false);
+        diamaneos.nextCheck();
+        diamaneos.bootHash = FuzzFixture.RELEASE_2;
+        diamaneos.osPatchLevel = 202611;
+        seed(0x01, diamaneos.message(), true);
     }
 
     public static List<byte[]> seeds() throws Exception {
@@ -150,9 +141,9 @@ public final class ProtocolFuzz {
     private static boolean run(final int mode, final byte[] message) throws Exception {
         final long userId = (mode & 2) != 0 ? FuzzDb.bob : FuzzDb.alice;
         final boolean paired = (mode & 1) != 0;
-        markPending(message, (mode & 4) != 0 ? userId : -1);
+        markPending(message);
         try {
-            AttestationProtocol.verifySerialized(message, challenges, userId, paired, trust, releases);
+            AttestationProtocol.verifySerialized(message, challenges, userId, paired, trust);
             return true;
         } catch (final GeneralSecurityException | DataFormatException | BufferUnderflowException |
                 NegativeArraySizeException e) {
@@ -193,14 +184,8 @@ public final class ProtocolFuzz {
                 throw new AssertionError("report for account " + userId + " changed a device of account " + account);
             }
         }
-        // a profile 2 pairing is stored only for a chain outside the trusted roots, and waits
-        for (final String row : FuzzDb.rows("""
-                SELECT trustProfile, pending FROM Devices WHERE fingerprint NOT IN (SELECT fingerprint FROM snap.Devices)""")) {
-            final boolean profile2 = row.startsWith("2|");
-            final boolean testRooted = rootIsTestRoot(message);
-            if (profile2 == testRooted || (profile2 && !row.equals("2|1|"))) {
-                throw new AssertionError("pairing stored with the wrong trust profile: " + row);
-            }
+        if (!rootIsTestRoot(message)) {
+            throw new AssertionError("accepted a chain under another root");
         }
     }
 
@@ -236,7 +221,7 @@ public final class ProtocolFuzz {
     }
 
     // The harness side of issuing a challenge: whatever the leaf names is pending.
-    private static void markPending(final byte[] message, final long challengeUser) {
+    private static void markPending(final byte[] message) {
         final Certificate[] chain = chainOf(message);
         if (chain.length == 0) {
             return;
@@ -244,8 +229,7 @@ public final class ProtocolFuzz {
         try {
             final byte[] challenge = ParsedAttestationRecord.createParsedAttestationRecord(
                     List.of((X509Certificate) chain[0])).attestationChallenge;
-            challenges.put(ByteBuffer.wrap(challenge), new AttestationProtocol.PendingChallenge(
-                    System.currentTimeMillis() - 1000, challengeUser));
+            challenges.put(ByteBuffer.wrap(challenge), true);
         } catch (final Exception e) {
             // not a parseable leaf, so the server will not find a challenge either
         }

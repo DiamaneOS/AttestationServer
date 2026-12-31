@@ -6,8 +6,6 @@ import app.attestation.server.attestation.ParsedAttestationRecord;
 import app.attestation.server.attestation.RootOfTrust;
 import com.google.common.hash.Hashing;
 import com.google.common.io.BaseEncoding;
-import jakarta.json.JsonArrayBuilder;
-import jakarta.json.JsonObject;
 import org.bouncycastle.asn1.ASN1Encodable;
 import org.bouncycastle.asn1.ASN1Integer;
 import org.bouncycastle.asn1.ASN1ObjectIdentifier;
@@ -37,33 +35,33 @@ import java.security.cert.Certificate;
 import java.security.cert.CertificateFactory;
 import java.security.spec.ECGenParameterSpec;
 import java.util.ArrayList;
-import java.util.Base64;
 import java.util.Date;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 
 // Software-made reports shaped like an Auditee's. They carry no hardware trust.
-final class Profile2Fixture {
+final class PhoneFixture {
     static final byte[] AVB_KEY = sha256("test AVB key");
     static final byte[] AUDITOR_SIGNER = sha256("test Auditor signer");
-    static final KeyPair LIST_SIGNER = keyPair();
+    private static final String KEY_DESCRIPTION_OID = "1.3.6.1.4.1.11129.2.1.17";
 
-    private static final KeyPair MANUFACTURER_ROOT = keyPair();
-    private static final Certificate MANUFACTURER_ROOT_CERTIFICATE;
+    // stands in for one of Google's roots
+    private static final KeyPair GOOGLE_ROOT = keyPair();
+    private static final Certificate GOOGLE_ROOT_CERTIFICATE;
 
     static {
         try {
-            MANUFACTURER_ROOT_CERTIFICATE = certificate(MANUFACTURER_ROOT, new X500Name("CN=Test Root"),
-                    MANUFACTURER_ROOT, null, KeyUsage.keyCertSign);
+            GOOGLE_ROOT_CERTIFICATE = certificate(GOOGLE_ROOT, new X500Name("CN=Test Root"),
+                    GOOGLE_ROOT, null, KeyUsage.keyCertSign);
         } catch (final Exception e) {
             throw new AssertionError(e);
         }
     }
 
     final KeyPair root = keyPair();
-    // null for a local root, else the key a remotely provisioned chain has below its root
-    KeyPair intermediate;
+    // the key a remotely provisioned chain has below its root, null when the phone made its own root
+    KeyPair intermediate = keyPair();
     boolean trustedRoot = true;
     boolean attestKey = true;
     final KeyPair attest = keyPair();
@@ -96,26 +94,43 @@ final class Profile2Fixture {
 
     // Puts the test root in place of the first bundled one. Must run before AttestationProtocol is
     // loaded, with the roots folder of the working directory first on the class path.
-    static void installManufacturerRoot() throws Exception {
+    static void installGoogleRoot() throws Exception {
         final Path path = Path.of("roots", "app", "attestation", "server", "google_root_0.der");
         Files.createDirectories(path.getParent());
-        Files.write(path, MANUFACTURER_ROOT_CERTIFICATE.getEncoded());
+        Files.write(path, GOOGLE_ROOT_CERTIFICATE.getEncoded());
     }
 
-    static Profile2Fixture manufacturerRooted() {
-        final Profile2Fixture fixture = new Profile2Fixture();
-        fixture.intermediate = keyPair();
+    // A phone whose attest key is certified by a root it made itself.
+    static PhoneFixture ownRoot() {
+        final PhoneFixture fixture = new PhoneFixture();
+        fixture.intermediate = null;
+        return fixture;
+    }
+
+    // A phone on the lists kept from upstream, with the Auditor GrapheneOS signs.
+    static PhoneFixture listed(final String bootKey, final RootOfTrust.VerifiedBootState state) {
+        final PhoneFixture fixture = new PhoneFixture();
+        fixture.bootKey = BaseEncoding.base16().decode(bootKey);
+        fixture.state = state;
+        fixture.level = ParsedAttestationRecord.SecurityLevel.STRONG_BOX;
+        fixture.packageName = "app.attestation.auditor";
+        fixture.appVersion = 93;
+        fixture.signer = BaseEncoding.base16().decode("990E04F0864B19F14F84E0E432F7A393F297AB105A22C1E1B10B442A4A62C42C");
         return fixture;
     }
 
     // Serialized Auditor message for the current state, signed with the persistent key.
     byte[] message() throws Exception {
+        return serialize(AttestationProtocol.encodeChain(AttestationProtocol.DEFLATE_DICTIONARY_5, chain()));
+    }
+
+    Certificate[] chain() throws Exception {
         final X500Name name = new X500Name("CN=Android Keystore Key");
         if (attestCertificate == null) {
-            rootCertificate = intermediate != null && trustedRoot ? MANUFACTURER_ROOT_CERTIFICATE
+            rootCertificate = intermediate != null && trustedRoot ? GOOGLE_ROOT_CERTIFICATE
                     : certificate(root, name, root, null, KeyUsage.keyCertSign);
             if (intermediate != null) {
-                intermediateCertificate = certificate(intermediate, name, trustedRoot ? MANUFACTURER_ROOT : root,
+                intermediateCertificate = certificate(intermediate, name, trustedRoot ? GOOGLE_ROOT : root,
                         null, KeyUsage.keyCertSign);
             }
             attestCertificate = certificate(attest, name, intermediate != null ? intermediate : root,
@@ -130,11 +145,10 @@ final class Profile2Fixture {
         if (fresh == null) {
             persistentCertificate = leaf;
         }
-        final Certificate[] chain = intermediate == null
+        return intermediate == null
                 ? new Certificate[]{leaf, attestCertificate, rootCertificate}
                 : !attestKey ? new Certificate[]{leaf, intermediateCertificate, rootCertificate}
                 : new Certificate[]{leaf, attestCertificate, intermediateCertificate, rootCertificate};
-        return serialize(AttestationProtocol.encodeChain(AttestationProtocol.DEFLATE_DICTIONARY_5, chain));
     }
 
     // A message around an already compressed chain, signed with the persistent key.
@@ -203,7 +217,7 @@ final class Profile2Fixture {
         final List<Extension> extensions = new ArrayList<>();
         extensions.add(new Extension(Extension.keyUsage, true, new KeyUsage(keyUsage).getEncoded()));
         if (keyDescription != null) {
-            extensions.add(new Extension(new ASN1ObjectIdentifier(Profile2.KEY_DESCRIPTION_OID), false,
+            extensions.add(new Extension(new ASN1ObjectIdentifier(KEY_DESCRIPTION_OID), false,
                     new DEROctetString(keyDescription)));
         }
         generator.setExtensions(new Extensions(extensions.toArray(new Extension[0])));
@@ -216,66 +230,18 @@ final class Profile2Fixture {
         return CertificateFactory.getInstance("X.509").generateCertificate(new ByteArrayInputStream(der));
     }
 
-    static TrustConfig trust() throws Exception {
-        final String json = Json.createObjectBuilder()
+    static byte[] trustJson() {
+        return Json.createObjectBuilder()
                 .add("format", TrustConfig.FORMAT)
                 .add("version", 1)
                 .add("auditorReleaseSigner", BaseEncoding.base16().encode(AUDITOR_SIGNER))
-                .add("releaseListSigners", Json.createArrayBuilder()
-                        .add(Base64.getEncoder().encodeToString(LIST_SIGNER.getPublic().getEncoded())))
                 .add("devices", Json.createArrayBuilder().add(Json.createObjectBuilder()
-                        .add("id", "TEST1")
-                        .add("buildDevice", "test1")
                         .add("name", "Test Phone")
                         .add("osName", "DiamaneOS")
                         .add("verifiedBootKey", BaseEncoding.base16().encode(AVB_KEY))
                         .add("securityLevel", "TRUSTED_ENVIRONMENT")
                         .add("attestationVersion", 300)
                         .add("keyMintVersion", 300)))
-                .build().toString();
-        return TrustConfig.parse(json.getBytes(StandardCharsets.UTF_8));
-    }
-
-    static JsonObject release(final byte[] bootHash, final int osPatchLevel) {
-        return Json.createObjectBuilder()
-                .add("build", "2026101700")
-                .add("verifiedBootHash", BaseEncoding.base16().encode(bootHash))
-                .add("osVersion", 170000)
-                .add("osPatchLevel", osPatchLevel)
-                .add("vendorPatchLevel", 20261005)
-                .add("bootPatchLevel", 20261005)
-                .add("attestationVersion", 300)
-                .add("keyMintVersion", 300)
-                .build();
-    }
-
-    static byte[] releaseList(final KeyPair signerKey, final long sequence, final JsonObject... releases)
-            throws Exception {
-        final JsonArrayBuilder array = Json.createArrayBuilder();
-        for (final JsonObject release : releases) {
-            array.add(release);
-        }
-        final byte[] payload = Json.createObjectBuilder()
-                .add("format", ReleaseList.PAYLOAD_FORMAT)
-                .add("version", 1)
-                .add("sequence", sequence)
-                .add("issued", "2026-10-17T00:00:00Z")
-                .add("devices", Json.createArrayBuilder().add(Json.createObjectBuilder()
-                        .add("id", "TEST1")
-                        .add("verifiedBootKey", BaseEncoding.base16().encode(AVB_KEY))
-                        .add("releases", array)))
-                .build().toString().getBytes(StandardCharsets.UTF_8);
-        final Signature signature = Signature.getInstance("SHA256withECDSA");
-        signature.initSign(signerKey.getPrivate());
-        signature.update(payload);
-        return Json.createObjectBuilder()
-                .add("format", ReleaseList.FORMAT)
-                .add("version", 1)
-                .add("payload", Base64.getEncoder().encodeToString(payload))
-                .add("signatures", Json.createArrayBuilder().add(Json.createObjectBuilder()
-                        .add("keyId", TrustConfig.keyId(signerKey.getPublic()))
-                        .add("algorithm", "ECDSA_P256_SHA256")
-                        .add("signature", Base64.getEncoder().encodeToString(signature.sign()))))
                 .build().toString().getBytes(StandardCharsets.UTF_8);
     }
 

@@ -7,8 +7,8 @@ import java.util.logging.Logger;
 import static app.attestation.server.SyslogLevel.CRIT;
 
 // Only CRIT and above reach the journal, which keeps identifiers out of it. A failure that stops
-// alerts or release lists must still show, so each kind gets one CRIT line an hour. A line holds
-// class names only: an exception's message can hold an address.
+// alerts, or a phone without a trusted root, must still show, so each kind gets one CRIT line an
+// hour. A line holds class names only: an exception's message can hold an address.
 final class OperationalLog {
     static final long INTERVAL_MS = 60 * 60 * 1000;
     private static final int MAX_CAUSES = 8;

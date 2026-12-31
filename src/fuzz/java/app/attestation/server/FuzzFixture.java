@@ -6,8 +6,6 @@ import app.attestation.server.attestation.ParsedAttestationRecord;
 import app.attestation.server.attestation.RootOfTrust;
 import com.google.common.hash.Hashing;
 import com.google.common.io.BaseEncoding;
-import jakarta.json.JsonArrayBuilder;
-import jakarta.json.JsonObject;
 import org.bouncycastle.asn1.ASN1Encodable;
 import org.bouncycastle.asn1.ASN1Integer;
 import org.bouncycastle.asn1.ASN1ObjectIdentifier;
@@ -38,7 +36,6 @@ import java.security.cert.Certificate;
 import java.security.cert.CertificateFactory;
 import java.security.spec.ECGenParameterSpec;
 import java.util.ArrayList;
-import java.util.Base64;
 import java.util.Date;
 import java.util.List;
 import java.util.Optional;
@@ -48,7 +45,7 @@ import java.util.Set;
 // label, so seeds written by one run still verify in the next. Nothing here is a real device.
 final class FuzzFixture {
     static final KeyPair TEST_ROOT = keyPair("fuzz test root");
-    static final KeyPair TEST_LIST_SIGNER = keyPair("fuzz test release list signer");
+    static final String KEY_DESCRIPTION_OID = "1.3.6.1.4.1.11129.2.1.17";
     static final byte[] TEST_AVB_KEY = sha256("fuzz test AVB key");
     static final byte[] TEST_AUDITOR_SIGNER = sha256("fuzz test Auditor signer");
     static final byte[] RELEASE_1 = sha256("fuzz test release 1");
@@ -64,8 +61,17 @@ final class FuzzFixture {
         }
     }
 
+    enum Kind {
+        // a phone on the lists kept from upstream, under the test root
+        LISTED,
+        // a configured DiamaneOS phone, under the test root
+        DIAMANEOS,
+        // the same with a root it made itself, which no check accepts
+        OWN_ROOT
+    }
+
     final String label;
-    final boolean profile1;
+    final Kind kind;
     final KeyPair root;
     final KeyPair intermediate;
     final KeyPair attest;
@@ -95,22 +101,23 @@ final class FuzzFixture {
     int osEnforcedFlags = 1;
     int checks;
 
-    FuzzFixture(final String label, final boolean profile1) {
+    FuzzFixture(final String label, final Kind kind) {
         this.label = label;
-        this.profile1 = profile1;
-        root = profile1 ? TEST_ROOT : keyPair(label + " local root");
+        this.kind = kind;
+        root = kind != Kind.OWN_ROOT ? TEST_ROOT : keyPair(label + " own root");
         intermediate = keyPair(label + " intermediate");
         attest = keyPair(label + " attest");
         persistent = keyPair(label + " persistent");
-        bootKey = profile1 ? BaseEncoding.base16().decode(profile1BootKey()) : TEST_AVB_KEY;
-        state = profile1 ? RootOfTrust.VerifiedBootState.VERIFIED : RootOfTrust.VerifiedBootState.SELF_SIGNED;
-        level = profile1 ? ParsedAttestationRecord.SecurityLevel.STRONG_BOX
+        final boolean listed = kind == Kind.LISTED;
+        bootKey = listed ? BaseEncoding.base16().decode(listedBootKey()) : TEST_AVB_KEY;
+        state = listed ? RootOfTrust.VerifiedBootState.VERIFIED : RootOfTrust.VerifiedBootState.SELF_SIGNED;
+        level = listed ? ParsedAttestationRecord.SecurityLevel.STRONG_BOX
                 : ParsedAttestationRecord.SecurityLevel.TRUSTED_ENVIRONMENT;
         challenge = token(label + " challenge 0");
     }
 
-    // A verified boot key from the profile 1 allowlist (a StrongBox phone), used only as a lookup value.
-    static String profile1BootKey() {
+    // A verified boot key from the list of StrongBox phones, used only as a lookup value.
+    static String listedBootKey() {
         return AttestationProtocol.fingerprintsStrongBoxStock.keySet().asList().get(8);
     }
 
@@ -133,7 +140,7 @@ final class FuzzFixture {
     Certificate[] chain() throws Exception {
         final String name = "CN=Android Keystore Key";
         if (attestCertificate == null) {
-            if (profile1) {
+            if (kind != Kind.OWN_ROOT) {
                 rootCertificate = TEST_ROOT_CERTIFICATE;
                 intermediateCertificate = certificate(intermediate, "CN=Fuzz Test Intermediate", root,
                         "CN=Fuzz Test Root", null, KeyUsage.keyCertSign, label + " intermediate");
@@ -156,7 +163,7 @@ final class FuzzFixture {
         if (fresh == null) {
             persistentCertificate = leaf;
         }
-        return profile1 ? new Certificate[]{leaf, attestCertificate, intermediateCertificate, rootCertificate}
+        return kind != Kind.OWN_ROOT ? new Certificate[]{leaf, attestCertificate, intermediateCertificate, rootCertificate}
                 : new Certificate[]{leaf, attestCertificate, rootCertificate};
     }
 
@@ -233,8 +240,8 @@ final class FuzzFixture {
             return certificateRaw(fresh != null ? fresh : persistent, name, attest, name, keyDescription,
                     KeyUsage.digitalSignature, label + " resigned leaf");
         }
-        return certificateRaw(attest, name, profile1 ? intermediate : root,
-                profile1 ? "CN=Fuzz Test Intermediate" : name, keyDescription, KeyUsage.keyCertSign,
+        return certificateRaw(attest, name, kind != Kind.OWN_ROOT ? intermediate : root,
+                kind != Kind.OWN_ROOT ? "CN=Fuzz Test Intermediate" : name, keyDescription, KeyUsage.keyCertSign,
                 label + " resigned attest");
     }
 
@@ -253,7 +260,7 @@ final class FuzzFixture {
         final List<Extension> extensions = new ArrayList<>();
         extensions.add(new Extension(Extension.keyUsage, true, new KeyUsage(keyUsage).getEncoded()));
         if (keyDescription != null) {
-            extensions.add(new Extension(new ASN1ObjectIdentifier(Profile2.KEY_DESCRIPTION_OID), false,
+            extensions.add(new Extension(new ASN1ObjectIdentifier(KEY_DESCRIPTION_OID), false,
                     new DEROctetString(keyDescription)));
         }
         generator.setExtensions(new Extensions(extensions.toArray(new Extension[0])));
@@ -271,11 +278,7 @@ final class FuzzFixture {
                 .add("format", TrustConfig.FORMAT)
                 .add("version", 1)
                 .add("auditorReleaseSigner", BaseEncoding.base16().encode(TEST_AUDITOR_SIGNER))
-                .add("releaseListSigners", Json.createArrayBuilder()
-                        .add(Base64.getEncoder().encodeToString(TEST_LIST_SIGNER.getPublic().getEncoded())))
                 .add("devices", Json.createArrayBuilder().add(Json.createObjectBuilder()
-                        .add("id", "TEST1")
-                        .add("buildDevice", "test1")
                         .add("name", "Test Phone")
                         .add("osName", "Test OS")
                         .add("verifiedBootKey", BaseEncoding.base16().encode(TEST_AVB_KEY))
@@ -284,56 +287,6 @@ final class FuzzFixture {
                         .add("keyMintVersion", 300)))
                 .build().toString();
         return TrustConfig.parse(json.getBytes(StandardCharsets.UTF_8));
-    }
-
-    static JsonObject release(final byte[] bootHash, final int osPatchLevel) {
-        return Json.createObjectBuilder()
-                .add("build", "TEST." + osPatchLevel)
-                .add("verifiedBootHash", BaseEncoding.base16().encode(bootHash))
-                .add("osVersion", 170000)
-                .add("osPatchLevel", osPatchLevel)
-                .add("vendorPatchLevel", 20261005)
-                .add("bootPatchLevel", 20261005)
-                .add("attestationVersion", 300)
-                .add("keyMintVersion", 300)
-                .build();
-    }
-
-    static byte[] releasePayload(final long sequence, final JsonObject... releases) {
-        final JsonArrayBuilder array = Json.createArrayBuilder();
-        for (final JsonObject release : releases) {
-            array.add(release);
-        }
-        return Json.createObjectBuilder()
-                .add("format", ReleaseList.PAYLOAD_FORMAT)
-                .add("version", 1)
-                .add("sequence", sequence)
-                .add("issued", "2026-10-17T00:00:00Z")
-                .add("devices", Json.createArrayBuilder().add(Json.createObjectBuilder()
-                        .add("id", "TEST1")
-                        .add("verifiedBootKey", BaseEncoding.base16().encode(TEST_AVB_KEY))
-                        .add("releases", array)))
-                .build().toString().getBytes(StandardCharsets.UTF_8);
-    }
-
-    static byte[] releaseEnvelope(final KeyPair signerKey, final byte[] payload) throws Exception {
-        final Signature signature = Signature.getInstance("SHA256withECDSA");
-        signature.initSign(signerKey.getPrivate(), random("release list " + new String(payload, StandardCharsets.UTF_8)));
-        signature.update(payload);
-        return Json.createObjectBuilder()
-                .add("format", ReleaseList.FORMAT)
-                .add("version", 1)
-                .add("payload", Base64.getEncoder().encodeToString(payload))
-                .add("signatures", Json.createArrayBuilder().add(Json.createObjectBuilder()
-                        .add("keyId", TrustConfig.keyId(signerKey.getPublic()))
-                        .add("algorithm", "ECDSA_P256_SHA256")
-                        .add("signature", Base64.getEncoder().encodeToString(signature.sign()))))
-                .build().toString().getBytes(StandardCharsets.UTF_8);
-    }
-
-    static ReleaseList releases() throws Exception {
-        return ReleaseList.parse(releaseEnvelope(TEST_LIST_SIGNER, releasePayload(1,
-                release(RELEASE_1, 202610), release(RELEASE_2, 202611))), trust().releaseListSigners);
     }
 
     static SecureRandom random(final String label) {

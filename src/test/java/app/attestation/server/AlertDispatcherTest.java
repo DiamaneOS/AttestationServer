@@ -115,7 +115,7 @@ class AlertDispatcherTest {
         }
     }
 
-        private List<String> recipients() throws Exception {
+    private List<String> recipients() throws Exception {
         final List<String> recipients = new ArrayList<>();
         for (final Message message : dispatcher.sent) {
             assertEquals(1, message.getRecipients(Message.RecipientType.TO).length);
