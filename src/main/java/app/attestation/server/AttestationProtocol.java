@@ -176,28 +176,6 @@ class AttestationProtocol {
     private static final byte AUDITOR_APP_VARIANT_PLAY = 1;
     private static final byte AUDITOR_APP_VARIANT_DEBUG = 2;
     private static final byte AUDITOR_APP_VARIANT_RELEASE_GRAPHENEOS = 3;
-    private static final int SHA256_DIGEST_LENGTH = 32;
-
-    // Returns the release variant, or -1 if the package is not a release package.
-    static byte classifyRelease(final String packageName, final String signatureDigest,
-            final TrustConfig trust) throws GeneralSecurityException {
-        if (signatureDigest.length() != SHA256_DIGEST_LENGTH * 2) {
-            throw new GeneralSecurityException("invalid Auditor signing digest length");
-        }
-        if (AUDITOR_APP_PACKAGE_NAME_RELEASE.equals(packageName)) {
-            if (trust.auditorReleaseSigner.isEmpty() || !trust.auditorReleaseSigner.equals(signatureDigest)) {
-                throw new GeneralSecurityException("invalid Auditor app signing key");
-            }
-            return AUDITOR_APP_VARIANT_RELEASE;
-        }
-        if (AUDITOR_APP_PACKAGE_NAME_RELEASE_GRAPHENEOS.equals(packageName)) {
-            if (!AUDITOR_APP_SIGNATURE_DIGEST_RELEASE_GRAPHENEOS.equals(signatureDigest)) {
-                throw new GeneralSecurityException("invalid Auditor app signing key");
-            }
-            return AUDITOR_APP_VARIANT_RELEASE_GRAPHENEOS;
-        }
-        return -1;
-    }
 
     private static final int AUDITOR_APP_MINIMUM_VERSION = 89;
     private static final int OS_VERSION_MINIMUM = 140000;
@@ -548,15 +526,19 @@ class AttestationProtocol {
         } else if (signatureDigests.size() != 1) {
             throw new GeneralSecurityException("invalid number of Auditor app signing keys: " + signatureDigests.size());
         }
-        if (signatureDigests.get(0).length != SHA256_DIGEST_LENGTH) {
-            throw new GeneralSecurityException("invalid Auditor signing digest length");
-        }
         final String signatureDigest = BaseEncoding.base16().encode(signatureDigests.get(0));
         final byte appVariant;
         final String packageName = info.packageName;
-        final byte releaseVariant = classifyRelease(packageName, signatureDigest, trust);
-        if (releaseVariant >= 0) {
-            appVariant = releaseVariant;
+        if (AUDITOR_APP_PACKAGE_NAME_RELEASE.equals(packageName)) {
+            if (trust.auditorReleaseSigner.isEmpty() || !trust.auditorReleaseSigner.equals(signatureDigest)) {
+                throw new GeneralSecurityException("invalid Auditor app signing key");
+            }
+            appVariant = AUDITOR_APP_VARIANT_RELEASE;
+        } else if (AUDITOR_APP_PACKAGE_NAME_RELEASE_GRAPHENEOS.equals(packageName)) {
+            if (!AUDITOR_APP_SIGNATURE_DIGEST_RELEASE_GRAPHENEOS.equals(signatureDigest)) {
+                throw new GeneralSecurityException("invalid Auditor app signing key");
+            }
+            appVariant = AUDITOR_APP_VARIANT_RELEASE_GRAPHENEOS;
         } else if (AUDITOR_APP_PACKAGE_NAME_PLAY.equals(packageName)) {
             if (!AUDITOR_APP_SIGNATURE_DIGEST_PLAY.equals(signatureDigest)) {
                 throw new GeneralSecurityException("invalid Auditor app signing key");
@@ -918,6 +900,7 @@ class AttestationProtocol {
             // failure it reports can raise an alert.
             if (hasPersistentKey) {
                 final int chainOffset;
+                final int pinOffset;
                 if (attestationCertificates.length != pinnedCertificates.length) {
                     if (attestationCertificates.length == 5 && pinnedCertificates.length == 4) {
                         // backwards compatible use of attest key without the security benefits for

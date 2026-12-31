@@ -245,6 +245,16 @@ public final class PairingTest {
 
     private static void refusedPairings(final long userId) throws Exception {
         pairingRejected("signing key", userId, f -> f.signer = PhoneFixture.sha256("other signer"));
+        pairingRejected("signing key", userId, f -> f.signer = new byte[0]);
+        pairingRejected("signing key", userId, f -> f.signer = Arrays.copyOf(f.signer, 31));
+        pairingRejected("signing key", userId, f -> f.packageName = "app.attestation.auditor");
+        final TrustConfig unsigned = TrustConfig.parse(new String(PhoneFixture.trustJson(), StandardCharsets.UTF_8)
+                .replace(trust.auditorReleaseSigner, "").getBytes(StandardCharsets.UTF_8));
+        final PhoneFixture fixture = new PhoneFixture();
+        fixture.signer = new byte[0];
+        fixture.challenge = challenge();
+        rejected("signing key", () -> AttestationProtocol.verifySerialized(fixture.message(), challenges, userId,
+                false, unsigned));
         pairingRejected("only trusted by other Auditor debug builds", userId,
                 f -> f.packageName = "de.diamaneos.auditor.debug");
         pairingRejected("not verified or self signed", userId, f -> f.state = RootOfTrust.VerifiedBootState.UNVERIFIED);
