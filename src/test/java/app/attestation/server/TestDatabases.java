@@ -74,7 +74,7 @@ final class TestDatabases {
                 "expiredTimeLast", null, "failureTimeLast", null, "failureAlertTime", null, "userId", userId,
                 "deletionTime", null,
                 // DiamaneOS: columns for retiring and failure alerts, at their defaults.
-                "failureReason", null, "retiredTime", null, "retireSuggestedTime", null, "failureAlertReason", null);
+                "failureReason", null, "retiredTime", null, "retireSuggestedTime", null);
     }
 
     static Map<String, Object> attestation(final byte[] fingerprint, final long time) {

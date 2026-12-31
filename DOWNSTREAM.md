@@ -12,11 +12,11 @@ A chain is accepted only if it ends at one of the pinned Google roots. A Diamane
 
 Device details and trusted keys are in `src/main/resources/app/attestation/server/diamaneos-trust.json`. Test deployments can replace it with `-Ddiamaneos.trust=<file>`.
 
-A paired phone's report is authenticated with its pinned key before the other checks. Any failed check of a DiamaneOS phone after that raises an alert with its reason, at most once a day for the same reason. A replayed report raises none. Other phones raise the same alerts as upstream.
+A paired phone's report is authenticated with its pinned key before the other checks. Any failed check of a DiamaneOS phone after that raises an alert with its reason, at most once a day per phone. The stored reason is short and holds no text from the report. A replayed report raises none. Other phones raise the same alerts as upstream.
 
 A chain under any other root is refused with status 400. The log names that reason at most once an hour. A stored record whose chain ends at another root is retired when the server starts. It raises no alerts, and the account page shows how to pair the phone again instead of its details.
 
-The database schema has version 19. Beyond upstream's version 16 it has the GrapheneOS release variant and the columns `failureReason`, `failureAlertReason`, `retiredTime` and `retireSuggestedTime`. A stored database can have further columns, which stay unused. The next table rebuild leaves them out.
+The database schema has version 19. Beyond upstream's version 16 it has the GrapheneOS release variant and the columns `failureReason`, `retiredTime` and `retireSuggestedTime`. A stored database can have further columns, which stay unused. The next table rebuild leaves them out.
 
 ## Account page and alerts
 

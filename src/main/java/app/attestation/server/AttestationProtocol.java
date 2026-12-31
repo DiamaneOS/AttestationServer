@@ -34,6 +34,8 @@ import java.util.Arrays;
 import java.util.Date;
 import java.util.List;
 import java.util.logging.Logger;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.zip.DataFormatException;
 import java.util.zip.Deflater;
 import java.util.zip.DeflaterOutputStream;
@@ -1178,12 +1180,25 @@ class AttestationProtocol {
             conn.exec("COMMIT TRANSACTION");
         } catch (final GeneralSecurityException e) {
             if (recordsFailure) {
-                recordFailure(conn, fingerprint, e.getMessage());
+                recordFailure(conn, fingerprint, failureReason(e));
             }
             throw e;
         } finally {
             AttestationServer.rollbackIfNeeded(conn);
         }
+    }
+
+    private static final Pattern FAILURE_REASON = Pattern.compile("[ -9;-~]{0,100}");
+
+    // The reason is stored and mailed, so it holds nothing the phone can choose. Text from a report
+    // follows a colon in the messages of this class, or comes from an exception raised elsewhere.
+    static String failureReason(final GeneralSecurityException e) {
+        if (e.getClass() != GeneralSecurityException.class || e.getCause() != null) {
+            return "invalid certificate or attestation data";
+        }
+        final Matcher matcher = FAILURE_REASON.matcher(e.getMessage());
+        matcher.lookingAt();
+        return matcher.group();
     }
 
     // Keeps the failure while the rest of the report is rolled back, so the alert dispatcher can

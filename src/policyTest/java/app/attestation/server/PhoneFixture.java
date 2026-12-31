@@ -88,6 +88,9 @@ final class PhoneFixture {
     byte[] signer = AUDITOR_SIGNER;
     // when set, the leaf carries these bytes as its attestation extension
     byte[] leafKeyDescription;
+    // the subject of the leaf, and when set, a key other than the attest key that signs it
+    X500Name leafName = new X500Name("CN=Android Keystore Key");
+    KeyPair leafSigner;
     private Certificate attestCertificate;
     private Certificate intermediateCertificate;
     private Certificate rootCertificate;
@@ -138,7 +141,8 @@ final class PhoneFixture {
                             attestChallenge != null ? attestChallenge : challenge, level).getEncoded(), KeyUsage.keyCertSign);
         }
         final KeyPair leafKey = fresh != null ? fresh : persistent;
-        final Certificate leaf = certificate(leafKey, name, attestKey ? attest : intermediate,
+        final Certificate leaf = certificate(leafKey, leafName,
+                leafSigner != null ? leafSigner : attestKey ? attest : intermediate,
                 leafKeyDescription != null ? leafKeyDescription
                 : extension(Set.of(AuthorizationList.OperationPurpose.SIGN, AuthorizationList.OperationPurpose.VERIFY),
                         challenge, level).getEncoded(), KeyUsage.digitalSignature);

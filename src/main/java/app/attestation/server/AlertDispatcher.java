@@ -105,16 +105,11 @@ class AlertDispatcher implements Runnable {
         }
     }
 
-    // A phone that keeps failing for the same reason alerts at most once per ALERT_THROTTLE_MS. A new
-    // reason, or a failure after a successful check since the last alert, alerts at once. A failure the
-    // phone recovered from within that time raises no late alert.
+    // At most one alert per device in ALERT_THROTTLE_MS, whatever the reasons and the checks in between.
+    // The phone sends both, so neither may shorten the time.
     private static final String FAILURE_ALERT_DUE = """
             deletionTime IS NULL AND retiredTime IS NULL
-            AND failureTimeLast > coalesce(failureAlertTime, 0)
-            AND (failureAlertTime IS NULL OR failureReason IS NOT failureAlertReason
-                OR failureTimeLast - failureAlertTime >= %d
-                OR (verifiedTimeLast > failureAlertTime AND failureTimeLast > verifiedTimeLast))"""
-            .formatted(ALERT_THROTTLE_MS);
+            AND failureTimeLast - coalesce(failureAlertTime, 0) >= %d""".formatted(ALERT_THROTTLE_MS);
 
     @Override
     public void run() {
@@ -239,7 +234,7 @@ class AlertDispatcher implements Runnable {
                     WHERE EXISTS (SELECT 1 FROM Devices WHERE userId = Accounts.userId AND\s""" +
                     FAILURE_ALERT_DUE + ")");
                 final SQLiteStatement updateFailureAlert = conn.prepare(
-                    "UPDATE Devices SET failureAlertTime = ?, failureAlertReason = ? WHERE fingerprint = ?");
+                    "UPDATE Devices SET failureAlertTime = ? WHERE fingerprint = ?");
                 final SQLiteStatement selectEmails = conn.prepare("SELECT address FROM EmailAddresses WHERE userId = ?")) {
             for (final Account account : accountsForExpiryAlert) {
                 final ArrayList<byte[]> expiredFingerprints = new ArrayList<>();
@@ -350,11 +345,10 @@ class AlertDispatcher implements Runnable {
                     }
                 }
 
-                // Only the devices in this alert, with the reason they were alerted for.
+                // Only the devices in this alert.
                 for (final Failure failure : failures) {
                     updateFailureAlert.bind(1, now);
-                    updateFailureAlert.bind(2, failure.reason);
-                    updateFailureAlert.bind(3, failure.fingerprint);
+                    updateFailureAlert.bind(2, failure.fingerprint);
                     updateFailureAlert.step();
                     updateFailureAlert.reset();
                 }

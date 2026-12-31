@@ -270,8 +270,7 @@ class AttestationServer {
                 deletionTime INTEGER,
                 failureReason TEXT,
                 retiredTime INTEGER,
-                retireSuggestedTime INTEGER,
-                failureAlertReason TEXT
+                retireSuggestedTime INTEGER
             ) STRICT;
 
             CREATE TABLE IF NOT EXISTS Attestations (

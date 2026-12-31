@@ -9,6 +9,10 @@ import com.github.benmanes.caffeine.cache.Caffeine;
 import com.google.common.io.BaseEncoding;
 import jakarta.json.JsonArray;
 import jakarta.json.JsonObject;
+import org.bouncycastle.asn1.DERUTF8String;
+import org.bouncycastle.asn1.x500.RDN;
+import org.bouncycastle.asn1.x500.X500Name;
+import org.bouncycastle.asn1.x500.style.BCStyle;
 
 import java.io.File;
 import java.net.URLDecoder;
@@ -57,6 +61,7 @@ public final class PairingTest {
         invalidRoot(account("frank"));
         listedPhones(account("erin"));
         failureAlerts();
+        failureReasons(account("grace"));
         requests(alice);
         enrollLink();
         malformedReports(alice);
@@ -527,24 +532,28 @@ public final class PairingTest {
         failDowngrade(phone, carol);
         require(emails(dispatcher, CAROL, FAILURE, 0) == 0, "same failure within a day is throttled");
         require(emails(dispatcher, CAROL, FAILURE, DAY + 60000) == 0, "throttled failure raises no alert later");
-        // the alert and the last success a day back, so only the day passing can allow the next alert
+        // neither another reason nor a successful check in between allows a second alert that day
+        for (int round = 0; round < 3; round++) {
+            failUnlocked(phone, carol);
+            require(emails(dispatcher, CAROL, FAILURE, 0) == 0, "another reason within a day is throttled");
+            require(reason(phone).equals("device is not locked"), "the account page has the latest reason");
+            succeed(phone, carol);
+            failDowngrade(phone, carol);
+            require(emails(dispatcher, CAROL, FAILURE, 0) == 0, "failure after a successful check is throttled");
+        }
+        failUnlocked(quiet, carol);
+        require(emails(dispatcher, CAROL, FAILURE, 0) == 1, "another device alerts at once");
+        require(lastAlert.contains("device is not locked") && !lastAlert.contains("OS patch level downgrade"),
+                "the alert names only that device");
+        failDowngrade(quiet, carol);
+        require(emails(dispatcher, CAROL, FAILURE, 0) == 0, "and is throttled on its own");
+        succeed(quiet, carol);
+
+        // the alert a day back
         exec("UPDATE Devices SET failureAlertTime = failureAlertTime - ? WHERE fingerprint = ?", DAY, fingerprint(phone));
-        setLastVerified(phone, column(phone, "failureAlertTime") - 1);
-        failDowngrade(phone, carol);
         require(emails(dispatcher, CAROL, FAILURE, 0) == 1, "phone still failing a day after the alert alerts again");
-        failDowngrade(phone, carol);
+        failUnlocked(phone, carol);
         require(emails(dispatcher, CAROL, FAILURE, 0) == 0, "and is throttled again");
-
-        succeed(phone, carol);
-        require(emails(dispatcher, CAROL, FAILURE, 0) == 0, "success raises no alert");
-        failDowngrade(phone, carol);
-        require(emails(dispatcher, CAROL, FAILURE, 0) == 1, "failure after a successful check alerts at once");
-
-        failUnlocked(phone, carol);
-        require(emails(dispatcher, CAROL, FAILURE, 0) == 1, "different reason alerts at once");
-        require(lastAlert.contains("device is not locked"), "alert names the new reason");
-        failUnlocked(phone, carol);
-        require(emails(dispatcher, CAROL, FAILURE, 0) == 0, "repeated new reason is throttled");
         succeed(phone, carol);
         require(emails(dispatcher, CAROL, FAILURE, DAY + 60000) == 0, "recovered phone gets no late alert");
 
@@ -561,11 +570,50 @@ public final class PairingTest {
 
         succeed(phone, carol);
         failUnlocked(phone, carol);
+        update("UPDATE Devices SET failureAlertTime = NULL WHERE fingerprint = ?", phone);
         require(DiamaneOSHandlers.retireDevice(carol, fingerprint(phone)), "phone retired");
         require(emails(dispatcher, CAROL, FAILURE, 0) == 0, "retired phone raises no failure alert");
         exec("UPDATE Devices SET expiredTimeLast = NULL, verifiedTimeLast = verifiedTimeLast - ? WHERE fingerprint = ?",
                 3 * DAY, fingerprint(phone));
         require(emails(dispatcher, CAROL, EXPIRY, 0) == 0, "retired phone raises no expiry alert");
+    }
+
+    // Text a phone puts into its report is in no stored reason.
+    private static void failureReasons(final long userId) throws Exception {
+        final String text = "Log in to evil.example\n\n\u202e<b>" + "x".repeat(300);
+        final PhoneFixture phone = paired(userId);
+
+        phone.nextCheck(challenge());
+        phone.packageName = text;
+        rejected(text, () -> verify(phone.message(), userId, true));
+        require(reason(phone).equals("invalid Auditor app package name"), "package name is not stored");
+        phone.packageName = "de.diamaneos.auditor";
+
+        phone.nextCheck(challenge());
+        phone.leafName = new X500Name(new RDN[]{new RDN(BCStyle.CN, new DERUTF8String("evil.example" + "x".repeat(300)))});
+        phone.leafSigner = PhoneFixture.keyPair();
+        rejected("evil.example", () -> verify(phone.message(), userId, true));
+        require(reason(phone).equals("invalid certificate or attestation data"), "certificate is not stored");
+        phone.leafSigner = null;
+        succeed(phone, userId);
+
+        require(AttestationProtocol.failureReason(new GeneralSecurityException("y".repeat(300))).equals("y".repeat(100)),
+                "long reason cut");
+        require(AttestationProtocol.failureReason(new GeneralSecurityException("a reason\nmore")).equals("a reason"),
+                "reason ends before a control character");
+        require(AttestationProtocol.failureReason(new GeneralSecurityException("a reason\u202emore")).equals("a reason"),
+                "reason ends before other text");
+        require(AttestationProtocol.failureReason(new java.security.SignatureException("text"))
+                .equals("invalid certificate or attestation data"), "message of another class is not stored");
+    }
+
+    private static String reason(final PhoneFixture phone) throws Exception {
+        try (final SQLiteStatement select = AttestationServer.getLocalAttestationConn().prepare(
+                "SELECT failureReason FROM Devices WHERE fingerprint = ?")) {
+            select.bind(1, fingerprint(phone));
+            select.step();
+            return select.columnString(0);
+        }
     }
 
     private static void addEmail(final long userId, final String address) throws Exception {
