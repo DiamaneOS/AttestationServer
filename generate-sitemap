@@ -9,7 +9,9 @@ base = "https://attestation.diamaneos.de"
 pages = [
     ["/", 1.0],
     ["/LICENSE.txt", 0.0],
+    ["/about", 0.5],
     ["/contact", 0.1],
+    ["/impressum", 0.1],
     ["/privacy-policy", 0.2],
     ["/source", 0.1],
     ["/tutorial", 1.0]

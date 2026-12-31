@@ -34,4 +34,6 @@ The [Debian deployment](https://github.com/DiamaneOS/infrastructure/tree/main/de
 
 The inherited website publisher is disabled. The site's pages are rewritten for DiamaneOS, and the donation pages are removed. The staged server configuration excludes upstream website assets and identity files. Nginx blocks their legacy donation and signing paths even when enrollment is enabled.
 
+The privacy policy is served while enrollment is closed, so its style sheet `static/privacy.css` has a fixed name. It's a copy of `static/main.css`, and `PagesTest` keeps the two equal. The Impressum page redirects to the main site's while enrollment is closed. The same test checks that every page has the same menu and that the Impressum and the privacy policy name the same address.
+
 `static/releases.json` is the signed release list that Auditor 93.1 checks phones against. The server itself doesn't read it. Nginx serves it as a plain file until the system releases with that version are out of use.

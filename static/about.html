@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="en" prefix="og: https://ogp.me/ns#">
+    <head>
+        <meta charset="utf-8"/>
+        <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"/>
+        <title>About · DiamaneOS attestation</title>
+        {{css|/main.css}}
+        <meta name="description" content="What Auditor and the DiamaneOS attestation service check, which phones they support and what a result proves."/>
+        <meta name="theme-color" content="#212121"/>
+        <meta name="color-scheme" content="dark light"/>
+        <meta property="og:title" content="About Auditor"/>
+        <meta property="og:description" content="What Auditor and the DiamaneOS attestation service check, which phones they support and what a result proves."/>
+        <meta property="og:type" content="website"/>
+        <meta property="og:image" content="https://attestation.diamaneos.de/opengraph.png"/>
+        <meta property="og:image:width" content="512"/>
+        <meta property="og:image:height" content="512"/>
+        <meta property="og:image:alt" content="Auditor logo"/>
+        <meta property="og:url" content="https://attestation.diamaneos.de/about"/>
+        <meta property="og:site_name" content="DiamaneOS attestation"/>
+        <link rel="canonical" href="https://attestation.diamaneos.de/about"/>
+        <link rel="icon" href="/favicon.ico"/>
+        <link rel="icon" sizes="any" type="image/svg+xml" href="/favicon.svg"/>
+        <link rel="mask-icon" href="/mask-icon.svg" color="#000000"/>
+        <link rel="apple-touch-icon" href="/apple-touch-icon.png"/>
+        <link rel="manifest" href="/manifest.webmanifest"/>
+        <link rel="license" href="/LICENSE.txt"/>
+    </head>
+    <body>
+        <header>
+            <nav id="site-menu">
+                <ul>
+                    <li><a href="/">Device integrity monitoring</a></li>
+                    <li aria-current="page"><a href="/about">About</a></li>
+                    <li><a href="/tutorial">Tutorial</a></li>
+                    <li><a href="/source">Source</a></li>
+                    <li><a href="/privacy-policy">Privacy policy</a></li>
+                    <li><a href="/impressum">Impressum</a></li>
+                    <li><a href="/contact">Contact</a></li>
+                </ul>
+            </nav>
+        </header>
+        <main id="about">
+            <h1><a href="#about">About</a></h1>
+
+            <p>Auditor checks that a phone is genuine, locked and started only DiamaneOS. The
+            phone's secure hardware signs the evidence, and another phone or this service checks
+            it.</p>
+
+            <section id="results">
+                <h2>
+                    <a href="#results">What a check shows</a>
+                </h2>
+
+                <p>The secure hardware vouches for these results:</p>
+
+                <ul>
+                    <li>The phone is genuine: its attestation certificates lead to Google's public
+                    root.</li>
+                    <li>The bootloader is locked, and the phone started only software signed with
+                    <a href="https://diamaneos.de/documentation/keys/#verified-boot-key"
+                    rel="noreferrer">DiamaneOS's key</a>.</li>
+                    <li>The OS version and security patch levels, which must never go back between
+                    two checks.</li>
+                    <li>It's the same phone as at the first pairing.</li>
+                </ul>
+
+                <p>The system adds what it knows itself, for example whether a screen lock is set,
+                biometrics are enrolled, USB debugging is on, or accessibility services and device
+                administrators are active.</p>
+            </section>
+
+            <section id="ways">
+                <h2>
+                    <a href="#ways">Two ways to check</a>
+                </h2>
+
+                <p><strong>From a second phone:</strong> both phones run DiamaneOS's Auditor and scan
+                each other's QR codes. The result isn't sent to this service.</p>
+
+                <p><strong>With this service:</strong> the phone sends a check on a schedule. You can
+                get an email when a check fails or doesn't arrive in time. This needs an account, but
+                no email address if you don't want alerts. The <a
+                href="/privacy-policy">privacy policy</a> lists what is stored.</p>
+
+                <p>The <a href="/tutorial">tutorial</a> explains the setup.</p>
+            </section>
+
+            <section id="supported-phones">
+                <h2>
+                    <a href="#supported-phones">Supported phones</a>
+                </h2>
+
+                <p>Auditor can check the <a href="https://diamaneos.de/devices/"
+                rel="noreferrer">phones DiamaneOS supports</a>. The phone being checked needs
+                <a href="/tutorial#attestation-keys">Attestation key provisioning</a>, which is off by
+                default on some phones. A phone without it can still check others.</p>
+            </section>
+
+            <section id="limits">
+                <h2>
+                    <a href="#limits">What a check can't show</a>
+                </h2>
+
+                <ul>
+                    <li>It doesn't prove that the phone has no malicious app or security flaw.</li>
+                    <li>Someone who takes over the running system could falsify what the system
+                    reports, but not what the secure hardware signs.</li>
+                    <li>It relies on the phone's secure hardware and firmware. If those were broken,
+                    the evidence could be forged.</li>
+                </ul>
+
+                <p><a href="https://diamaneos.de/documentation/attestation/"
+                rel="noreferrer">Attestation explained</a> has the details.</p>
+            </section>
+        </main>
+    </body>
+</html>
