@@ -51,15 +51,31 @@
                 source</a> and updated with the OS.</p>
             </section>
 
+            <section id="attestation-keys">
+                <h2>
+                    <a href="#attestation-keys">Attestation keys</a>
+                </h2>
+
+                <p>A phone can be checked only if its attestation keys chain to Google's root. On
+                DiamaneOS, turn on Attestation key provisioning in Settings &gt; Network &amp;
+                internet first. Settings explains what this changes. The phone then needs a network
+                connection and can take a few minutes to get its keys.</p>
+
+                <p>While it is off, the phone can't be checked. It can still check other phones.</p>
+            </section>
+
             <section id="remote-verification">
                 <h2>
                     <a href="#remote-verification">Remote verification</a>
                 </h2>
 
                 <p>This service checks a phone on a schedule and can email you when the phone does
-                not send a valid check in time.</p>
+                not send a valid check in time. For DiamaneOS phones, a failed check also raises an
+                alert that names the reason.</p>
 
                 <ol>
+                    <li>Turn on <a href="#attestation-keys">Attestation key provisioning</a> on the
+                    phone.</li>
                     <li>Create an account on this site.</li>
                     <li>Open this site on the phone, log in and tap Add this phone. Auditor opens and
                     asks you to confirm the account.</li>
@@ -68,30 +84,6 @@
                     <li>Set an alert email address under Configuration to receive alerts.</li>
                     <li>Reload the account page to see the first result.</li>
                 </ol>
-            </section>
-
-            <section id="first-pairing">
-                <h2>
-                    <a href="#first-pairing">First pairing not verified by hardware</a>
-                </h2>
-
-                <p>On some phones the device maker cannot vouch for the first pairing. Auditor then
-                asks you to confirm how the phone was set up. Only continue if you trust how it was
-                set up. The account page and alert emails label these phones "First pairing not
-                verified by hardware".</p>
-
-                <p>The first pairing must exactly match an official DiamaneOS release. Every later
-                check is hardware attestation pinned to that first pairing.</p>
-
-                <p>A new phone of this kind waits for your approval on the account page. If the
-                account has an alert email address, you get an email with the phone's details. The
-                phone is not monitored until you approve it. Reject it if you did not add it
-                yourself. An account can have up to three phones waiting.</p>
-
-                <p>A pairing can be flagged for review, for example when the phone answered faster
-                than a real phone can. A flag does not reject the pairing, but check that you added
-                the phone yourself before approving it. Once approved, every failed check from the
-                phone raises an alert.</p>
             </section>
 
             <section id="after-a-reset">

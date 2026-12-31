@@ -24,7 +24,6 @@ const qr = document.getElementById("qr");
 const rotate = document.getElementById("rotate");
 const addThisPhone = document.getElementById("add_this_phone");
 const addThisPhoneHint = document.getElementById("add_this_phone_hint");
-const profile2Label = "First pairing not verified by hardware";
 const accountContent = document.getElementById("account_content");
 
 const deviceAdminStrings = new Map([
@@ -402,38 +401,14 @@ function fetchDevices() {
                 };
             }
 
-            if (device.pending) {
-                info.appendChild(create("p", "Waiting for your approval. Approve this phone only if you added it " +
-                    "yourself. Until then it is not monitored and raises no alerts."));
-                for (const [label, resource] of [["approve device", "/api/approve-device"], ["reject device", "/api/reject-device"]]) {
-                    const button = info.appendChild(create("button", label));
-                    button.onclick = event => {
-                        if (confirm(`Are you sure you want to ${label.split(" ")[0]} the device ${fingerprint}?`)) {
-                            event.target.disabled = true;
-                            post(resource, JSON.stringify({"fingerprint": device.fingerprint})).then(response => {
-                                if (!response.ok) {
-                                    return Promise.reject(new Error(response.status));
-                                }
-                                devices.innerText = null;
-                                fetchDevices();
-                            }).catch(error => {
-                                event.target.disabled = false;
-                                console.log(error);
-                            });
-                        }
-                    };
-                }
-            }
-
-            if (device.trustProfile == 2) {
-                info.appendChild(create("p", null)).appendChild(create("strong", profile2Label));
-                if (device.reviewFlags !== undefined) {
-                    appendLine(info, "Flagged for review: " + device.reviewFlags);
-                }
-            }
             if (device.failureTimeLast !== undefined) {
                 appendLine(info, "Last failed check: " + new Date(device.failureTimeLast) +
                     (device.failureReason !== undefined ? " (" + device.failureReason + ")" : ""));
+            }
+            if (device.invalidRoot) {
+                info.appendChild(create("p", "This phone was paired without Google's root, so nothing about it is " +
+                    "verified. Disable remote verification in Auditor on the phone, then add the phone again."));
+                continue;
             }
 
             info.appendChild(create("h3", "Hardware verified information:"));
