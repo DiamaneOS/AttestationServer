@@ -260,7 +260,7 @@ function appendStartedRelease(parent, started) {
         appendLine(parent, "Started release: not in this server's list, which can lag behind a new release");
     } else if (started.status === "missing") {
         appendLine(parent, "Started release: unknown, the phone reported no verified boot hash");
-    } else {
+    } else if (started.status === "mismatch") {
         const expected = [
             ["OS version", started.expected.osVersion, formatOsVersion],
             ["OS patch level", started.expected.osPatchLevel, formatPatchLevel],
