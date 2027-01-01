@@ -18,6 +18,14 @@ A chain under any other root is refused with status 400. The log names that reas
 
 The database schema has version 19. Beyond upstream's version 16 it has the GrapheneOS release variant and the columns `failureReason`, `retiredTime` and `retireSuggestedTime`. A stored database can have further columns, which stay unused. The next table rebuild leaves them out.
 
+## Started release
+
+For a DiamaneOS phone the account page names the release that the phone started, for the latest check and for each one in the history. It looks up the verified boot hash in `src/main/resources/app/attestation/server/diamaneos-releases.json` and compares that release's OS version and patch levels with the reported ones. The page says when they differ, when the hash isn't listed and when the phone reported none.
+
+No check depends on the list. A new release can reach phones before the server knows it, and its earlier checks get their release once it is listed. The hash covers what the bootloader verified at the start. A compromise of the running system doesn't change it.
+
+`./add-release FP6-factory-NUMBER.zip HASH` adds a release. It reads the values from the signed images in the published factory image and compares the hash with the one from `adb shell getprop ro.boot.vbmeta.digest` on a phone with that release. Without `HASH` it only compares, so anyone can check the list.
+
 ## Account page and alerts
 
 The account page's Add this phone link carries the account, so a site could make its own. Auditor therefore takes that link only with a one-time code it put in the page's address itself. Without the code it opens the account page instead.

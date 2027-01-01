@@ -249,6 +249,30 @@ function appendLine(element, text) {
     element.appendChild(document.createElement("br"));
 }
 
+// DiamaneOS phones only: the release that the verified boot hash belongs to.
+function appendStartedRelease(parent, started) {
+    if (started === undefined) {
+        return;
+    }
+    if (started.status === "match") {
+        appendLine(parent, `Started release: DiamaneOS ${started.release}, matches the reported versions`);
+    } else if (started.status === "unknown") {
+        appendLine(parent, "Started release: not in this server's list, which can lag behind a new release");
+    } else if (started.status === "missing") {
+        appendLine(parent, "Started release: unknown, the phone reported no verified boot hash");
+    } else {
+        const expected = [
+            ["OS version", started.expected.osVersion, formatOsVersion],
+            ["OS patch level", started.expected.osPatchLevel, formatPatchLevel],
+            ["vendor patch level", started.expected.vendorPatchLevel, formatPatchLevel],
+            ["boot patch level", started.expected.bootPatchLevel, formatPatchLevel]
+        ].filter(([, value]) => value !== undefined).map(([name, value, format]) => `${name} ${format(value)}`);
+        parent.appendChild(create("strong", `Started release: DiamaneOS ${started.release}, but the phone reports ` +
+            `other versions. This release has ${expected.join(", ")}. The running system may be compromised.`));
+        parent.appendChild(document.createElement("br"));
+    }
+}
+
 function fetchHistory(parent, nextOffset, hasPogoPins) {
     const parentdata = parent.dataset;
     parentdata.offsetId = Number(nextOffset);
@@ -287,6 +311,7 @@ function fetchHistory(parent, nextOffset, hasPogoPins) {
                 parent.appendChild(create("span", attestation.verifiedBootHash, "fingerprint"));
                 parent.appendChild(document.createElement("br"));
             }
+            appendStartedRelease(parent, attestation.startedRelease);
 
             parent.appendChild(create("h5", "Information provided by the verified OS:"));
             appendLine(parent, "Pinned Auditor app version: " + attestation.appVersion);
@@ -435,6 +460,7 @@ function fetchDevices() {
                 info.appendChild(create("span", device.verifiedBootHash, "fingerprint"));
                 info.appendChild(document.createElement("br"));
             }
+            appendStartedRelease(info, device.startedRelease);
 
             info.appendChild(create("button", "show advanced information", "toggle"));
             const advanced = info.appendChild(document.createElement("section"));

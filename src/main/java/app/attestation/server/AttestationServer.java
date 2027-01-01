@@ -1297,7 +1297,7 @@ class AttestationServer {
                 devices.add(device);
             }
         }
-        return devices.build();
+        return KnownReleases.addToDevices(devices.build());
     }
 
     private static class DevicesHandler extends PostHandler {
@@ -1430,7 +1430,7 @@ class AttestationServer {
                 attestations.add(attestation);
             }
         }
-        return attestations.build();
+        return KnownReleases.addToHistory(conn, fingerprint, attestations.build());
     }
 
     private static class ChallengeHandler extends AppPostHandler {

@@ -192,7 +192,7 @@ final class PhoneFixture {
                 .setEcCurve(AuthorizationList.EcCurve.P_256)
                 .setDigest(Set.of(AuthorizationList.DigestMode.SHA_2_256))
                 .setOrigin(AuthorizationList.KeyOrigin.GENERATED)
-                .setRootOfTrust(RootOfTrust.create(bootKey, locked, state, Optional.of(bootHash)))
+                .setRootOfTrust(RootOfTrust.create(bootKey, locked, state, Optional.ofNullable(bootHash)))
                 .setOsVersion(osVersion)
                 .setOsPatchLevel(osPatchLevel)
                 .setVendorPatchLevel(vendorPatchLevel)

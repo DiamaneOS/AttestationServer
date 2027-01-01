@@ -1,0 +1,117 @@
+#!/usr/bin/env python3
+"""Add a release to the list that names a phone's release from its verified boot hash.
+
+  ./add-release FP6-factory-NUMBER.zip [HASH]
+
+Reads the signed vbmeta data in the factory image: the release number, the OS version and the patch
+levels are properties in it, and the verified boot hash is the SHA-256 of all of it. HASH is the output
+of "adb shell getprop ro.boot.vbmeta.digest" on a phone with this release, and has to be the same.
+Without it, and for a listed release, the list is only compared. Check the factory image's signature first.
+"""
+import hashlib
+import json
+import pathlib
+import re
+import struct
+import sys
+import zipfile
+
+RESOURCES = pathlib.Path(__file__).resolve().parent / "src/main/resources/app/attestation/server"
+
+
+def vbmeta(image):
+    """The vbmeta data of a partition image, which a footer locates unless it is the whole image."""
+    offset = 0
+    if image[-64:-60] == b"AVBf":
+        offset = struct.unpack(">Q", image[-44:-36])[0]
+    if image[offset:offset + 4] != b"AVB0":
+        sys.exit("no vbmeta data")
+    authentication, auxiliary = struct.unpack(">QQ", image[offset + 12:offset + 28])
+    return image[offset:offset + 256 + authentication + auxiliary]
+
+
+def public_key(data):
+    authentication = struct.unpack(">Q", data[12:20])[0]
+    offset, size = struct.unpack(">QQ", data[64:80])
+    return data[256 + authentication + offset:][:size]
+
+
+def descriptors(data):
+    """The names of the chained partitions, in their order, and the properties."""
+    authentication = struct.unpack(">Q", data[12:20])[0]
+    offset, size = struct.unpack(">QQ", data[96:112])
+    block = data[256 + authentication + offset:][:size]
+    chained, properties = [], {}
+    while block:
+        tag, length = struct.unpack(">QQ", block[:16])
+        body, block = block[16:16 + length], block[16 + length:]
+        if tag == 0:
+            key, value = struct.unpack(">QQ", body[:16])
+            properties[body[16:16 + key].decode()] = body[17 + key:17 + key + value].decode()
+        elif tag == 4:
+            chained.append(body[76:76 + struct.unpack(">I", body[4:8])[0]].decode())
+    return chained, properties
+
+
+def read_release(path):
+    with zipfile.ZipFile(path) as archive:
+        def image(name):
+            entry, = [n for n in archive.namelist() if n.split("/")[-1] == name + ".img"]
+            return vbmeta(archive.read(entry))
+
+        main = image("vbmeta")
+        chained, properties = descriptors(main)
+        parts = [main]
+        for name in chained:
+            parts.append(image(name))
+            more, found = descriptors(parts[-1])
+            if more:
+                sys.exit("nested chain in " + name)
+            properties.update(found)
+
+    trust = json.loads((RESOURCES / "diamaneos-trust.json").read_text())
+    keys = {hashlib.sha256(public_key(part)).hexdigest().upper() for part in parts}
+    if len(keys) != 1 or not keys <= {device["verifiedBootKey"] for device in trust["devices"]}:
+        sys.exit("not signed with a trusted verified boot key")
+
+    builds = {value.split("/", 4)[4] for name, value in properties.items() if name.endswith(".fingerprint")}
+    match = re.fullmatch(r"([0-9]{10}):user/release-keys", builds.pop())
+    if builds or not match:
+        sys.exit("not one release build")
+
+    def level(partition, digits):
+        return int(properties[f"com.android.build.{partition}.security_patch"].replace("-", "")[:digits])
+
+    version = (properties["com.android.build.system.os_version"].split(".") + ["0", "0"])[:3]
+    return {
+        "release": match[1],
+        "osVersion": int("".join(part.zfill(2) for part in version)),
+        "osPatchLevel": level("system", 6),
+        "vendorPatchLevel": level("vendor", 8),
+        "bootPatchLevel": level("init_boot", 8),  # as the Fairphone 6's bootloader, not the boot partition's
+        "verifiedBootHash": hashlib.sha256(b"".join(parts)).hexdigest().upper(),
+    }
+
+
+def main():
+    if len(sys.argv) not in (2, 3):
+        sys.exit(__doc__)
+    release = read_release(sys.argv[1])
+    print(json.dumps(release, indent=2))
+    if len(sys.argv) == 3 and sys.argv[2].strip().upper() != release["verifiedBootHash"]:
+        sys.exit("the phone has another verified boot hash")
+
+    path = RESOURCES / "diamaneos-releases.json"
+    releases = json.loads(path.read_text())
+    if release in releases:
+        print("already listed with the same values")
+        return
+    if any(release[key] == other[key] for other in releases for key in ("release", "verifiedBootHash")):
+        sys.exit("listed with other values")
+    if len(sys.argv) != 3:
+        sys.exit("not listed, and only added with the hash from a phone")
+    path.write_text(json.dumps(releases + [release], indent=2) + "\n")
+    print("added")
+
+
+main()

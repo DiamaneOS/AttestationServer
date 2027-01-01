@@ -60,6 +60,7 @@ public final class PairingTest {
         refusedPairings(alice);
         invalidRoot(account("frank"));
         listedPhones(account("erin"));
+        startedReleases(account("heidi"));
         failureAlerts();
         failureReasons(account("grace"));
         requests(alice);
@@ -324,6 +325,57 @@ public final class PairingTest {
             update.step();
         }
         return phone;
+    }
+
+    // The verified boot hash names the release on the account page. Whatever it says, the check passes.
+    private static void startedReleases(final long userId) throws Exception {
+        final PhoneFixture phone = new PhoneFixture();
+        phone.bootHash = BaseEncoding.base16().decode("03ECAA3AB78ACB455ED928636450F4427D7AD995698E4597AAD7903052D3CE97");
+        phone.osPatchLevel = 202612;
+        phone.vendorPatchLevel = 20261105;
+        phone.bootPatchLevel = 20261205;
+        phone.challenge = challenge();
+        verify(phone.message(), userId, false);
+        require(startedRelease(userId).equals("match"), "a listed release with its own versions matches");
+
+        phone.vendorPatchLevel = 20261205;
+        startedRelease(phone, userId, "mismatch");
+        phone.bootHash = PhoneFixture.sha256("release after the list");
+        startedRelease(phone, userId, "unknown");
+        phone.bootHash = new byte[32];
+        startedRelease(phone, userId, "missing");
+        phone.bootHash = new byte[0];
+        startedRelease(phone, userId, "missing");
+        require(column(phone, "failureTimeLast") == 0, "none of them counts as a failed check");
+
+        // without the field the report is malformed, as upstream has it
+        phone.bootHash = null;
+        phone.nextCheck(challenge());
+        final long lastVerified = column(phone, "verifiedTimeLast");
+        boolean refused = false;
+        try {
+            verify(phone.message(), userId, true);
+        } catch (final GeneralSecurityException e) {
+            refused = true;
+        }
+        require(refused && column(phone, "verifiedTimeLast") == lastVerified, "a report without the field is refused");
+
+        final List<String> history = AttestationServer.getAttestationHistoryJson(AttestationServer.getLocalAttestationConn(),
+                BaseEncoding.base16().encode(fingerprint(phone)), userId, Long.MAX_VALUE).getValuesAs(JsonObject.class)
+                .stream().map(check -> check.getJsonObject("startedRelease").getString("status")).toList();
+        require(history.equals(List.of("missing", "missing", "unknown", "mismatch", "match")),
+                "the history has the release of every check: " + history);
+    }
+
+    private static void startedRelease(final PhoneFixture phone, final long userId, final String status) throws Exception {
+        phone.nextCheck(challenge());
+        verify(phone.message(), userId, true);
+        require(startedRelease(userId).equals(status), "a later check passes and shows as " + status);
+    }
+
+    private static String startedRelease(final long userId) throws Exception {
+        return AttestationServer.getDevicesJson(AttestationServer.getLocalAttestationConn(), userId).getJsonObject(0)
+                .getJsonObject("startedRelease").getString("status");
     }
 
     // Phones on upstream's lists pair and check in with StrongBox, and record no failures.
