@@ -113,13 +113,18 @@ class AlertDispatcher implements Runnable {
     }
 
     // One alert for each new mismatch between the started release and the reported versions, at most one per
-    // device in ALERT_THROTTLE_MS. Runs last and keeps its errors to itself, so the other alerts go out
-    // whatever happens to the release list, which is loaded here.
+    // device in ALERT_THROTTLE_MS. Runs last and keeps its errors to itself, so the other alerts go out.
     private void sendReleaseAlerts(final SQLiteConnection conn, final Session session, final String emailFrom,
             final long now, final SQLiteStatement selectEmails) {
         try {
+            final ImmutableMap<String, JsonObject> releases = releases();
+            if (releases.isEmpty()) {
+                // The list could not be loaded, so the checks wait for the next one.
+                return;
+            }
+
             final java.util.LinkedHashMap<Long, ArrayList<ReleaseAlerts.Phone>> accounts = new java.util.LinkedHashMap<>();
-            for (final ReleaseAlerts.Phone phone : ReleaseAlerts.compare(conn, releases(), now)) {
+            for (final ReleaseAlerts.Phone phone : ReleaseAlerts.compare(conn, releases, now)) {
                 if (phone.mismatch == null) {
                     ReleaseAlerts.store(conn, phone, phone.after, 0);
                 } else {
@@ -173,7 +178,7 @@ class AlertDispatcher implements Runnable {
                             now + (sent ? ALERT_THROTTLE_MS : RELEASE_ALERT_RETRY_MS));
                 }
             }
-        } catch (final SQLiteException | RuntimeException | LinkageError e) {
+        } catch (final SQLiteException | RuntimeException e) {
             logger.log(Level.WARNING, "release alerts not sent", e);
             OperationalLog.report("release alerts not sent", e);
         }

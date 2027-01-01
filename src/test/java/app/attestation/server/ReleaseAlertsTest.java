@@ -300,7 +300,7 @@ class ReleaseAlertsTest {
     @Test
     void anUnlistedReleaseIsComparedOnceItIsListed() throws Exception {
         phone(1, account("Alice", "alice@example.com"));
-        releases = ImmutableMap::of;
+        releases = () -> ImmutableMap.of(hex(B), list(A_LEVEL, B_LEVEL).get(hex(B)));
         check(1, A, OTHER_LEVEL);
         assertEquals(NONE, alerts());
         releases = () -> list(A_LEVEL, B_LEVEL);
@@ -423,19 +423,20 @@ class ReleaseAlertsTest {
     }
 
     @Test
-    void aBrokenListHoldsNothingUp() throws Exception {
+    void withoutAListTheChecksWaitAndOtherAlertsGoOut() throws Exception {
         final long alice = account("Alice", "alice@example.com");
         phone(1, alice);
+        check(1, A, A_LEVEL);
+        assertEquals(NONE, alerts());
         check(1, A, OTHER_LEVEL);
         for (final Supplier<ImmutableMap<String, JsonObject>> broken : List.<Supplier<ImmutableMap<String, JsonObject>>>of(
-                () -> { throw new ExceptionInInitializerError(new IllegalArgumentException("invalid release")); },
-                () -> { throw new NoClassDefFoundError("KnownReleases"); },
-                () -> { throw new IllegalStateException(); })) {
+                ImmutableMap::of, () -> { throw new IllegalStateException(); })) {
             releases = broken;
             conn.exec("UPDATE Devices SET failureAlertTime = NULL, failureTimeLast = " + now);
             assertEquals(NONE, alerts());
             assertEquals(ALICE, recipients(FAILURE));
         }
+        check(1, A, A_LEVEL);
         releases = () -> list(A_LEVEL, B_LEVEL);
         assertEquals(ALICE, alerts());
     }

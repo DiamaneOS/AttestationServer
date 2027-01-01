@@ -24,7 +24,7 @@ For a DiamaneOS phone the account page names the release that the phone started,
 
 No check depends on the list. A new release can reach phones before the server knows it, and its earlier checks get their release once it is listed. The hash covers what the bootloader verified at the start. A compromise of the running system doesn't change it.
 
-When a listed release's versions differ from the reported ones, the account's alert addresses get an email. The alert thread compares the stored checks, so no check waits for the list and a mistake in the list can't stop the other alerts.
+When a listed release's versions differ from the reported ones, the account's alert addresses get an email. The alert thread compares the stored checks, so no check waits for the list and a mistake in the list can't stop the other alerts. If the list can't be read, the log says so, the page shows every release as not listed and the comparison waits for a readable list.
 
 - A mismatch is alerted once. Another one, or one after a check that matched, is alerted again, at most once a day for each phone.
 - Correcting the list ends the alerts that it caused. Nothing has to be changed in the database.

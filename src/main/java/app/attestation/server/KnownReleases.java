@@ -13,7 +13,6 @@ import jakarta.json.JsonReader;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.UncheckedIOException;
 import java.security.GeneralSecurityException;
 import java.util.List;
 import java.util.function.ToIntFunction;
@@ -28,16 +27,17 @@ final class KnownReleases {
     // Without the boot patch level, which a factory image doesn't give with certainty
     static final List<String> VALUES = List.of("osVersion", "osPatchLevel", "vendorPatchLevel");
 
-    // by verified boot hash
-    static final ImmutableMap<String, JsonObject> RELEASES = load();
+    // By verified boot hash. Empty if the list can't be read, so the page and the alerts go on without it.
+    static final ImmutableMap<String, JsonObject> RELEASES = load("diamaneos-releases.json");
 
     private KnownReleases() {}
 
-    private static ImmutableMap<String, JsonObject> load() {
-        try (final InputStream stream = KnownReleases.class.getResourceAsStream("diamaneos-releases.json")) {
+    static ImmutableMap<String, JsonObject> load(final String resource) {
+        try (final InputStream stream = KnownReleases.class.getResourceAsStream(resource)) {
             return parse(stream.readAllBytes());
-        } catch (final IOException e) {
-            throw new UncheckedIOException(e);
+        } catch (final IOException | RuntimeException e) {
+            OperationalLog.report("release list not loaded", e);
+            return ImmutableMap.of();
         }
     }
 
