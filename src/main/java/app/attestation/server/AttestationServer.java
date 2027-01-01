@@ -331,6 +331,7 @@ class AttestationServer {
             int userVersion = getUserVersion(conn);
 
             conn.exec(CREATE_ATTESTATION_TABLES);
+            conn.exec(ReleaseAlerts.CREATE_TABLE);
             conn.exec(CREATE_ATTESTATION_INDICES);
 
             if (userVersion < 19) {

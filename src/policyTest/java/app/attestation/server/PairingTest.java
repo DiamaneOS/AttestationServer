@@ -61,6 +61,7 @@ public final class PairingTest {
         invalidRoot(account("frank"));
         listedPhones(account("erin"));
         startedReleases(account("heidi"));
+        releaseAlerts();
         failureAlerts();
         failureReasons(account("grace"));
         requests(alice);
@@ -329,13 +330,7 @@ public final class PairingTest {
 
     // The verified boot hash names the release on the account page. Whatever it says, the check passes.
     private static void startedReleases(final long userId) throws Exception {
-        final PhoneFixture phone = new PhoneFixture();
-        phone.bootHash = BaseEncoding.base16().decode("03ECAA3AB78ACB455ED928636450F4427D7AD995698E4597AAD7903052D3CE97");
-        phone.osPatchLevel = 202612;
-        phone.vendorPatchLevel = 20261105;
-        phone.bootPatchLevel = 20261205;
-        phone.challenge = challenge();
-        verify(phone.message(), userId, false);
+        final PhoneFixture phone = pairedOnListedRelease(userId);
         require(startedRelease(userId).equals("match"), "a listed release with its own versions matches");
 
         phone.vendorPatchLevel = 20261205;
@@ -563,10 +558,47 @@ public final class PairingTest {
         return buffer.array();
     }
 
+    // A paired phone that started release 2026121300 and reports its versions
+    private static PhoneFixture pairedOnListedRelease(final long userId) throws Exception {
+        final PhoneFixture phone = new PhoneFixture();
+        phone.bootHash = BaseEncoding.base16().decode("03ECAA3AB78ACB455ED928636450F4427D7AD995698E4597AAD7903052D3CE97");
+        phone.osPatchLevel = 202612;
+        phone.vendorPatchLevel = 20261105;
+        phone.bootPatchLevel = 20261205;
+        phone.challenge = challenge();
+        verify(phone.message(), userId, false);
+        return phone;
+    }
+
+    // A check whose versions differ from the started release passes and is alerted once.
+    private static void releaseAlerts() throws Exception {
+        final long ivan = account("ivan");
+        addEmail(ivan, IVAN);
+        final PhoneFixture phone = pairedOnListedRelease(ivan);
+        final AlertDispatcher dispatcher = recordingDispatcher(AttestationServer.getLocalAttestationConn());
+        require(emails(dispatcher, IVAN, MISMATCH, 0) == 0, "the release's own versions raise no alert");
+
+        phone.vendorPatchLevel = 20261205;
+        succeed(phone, ivan);
+        require(emails(dispatcher, IVAN, MISMATCH, 0) == 1, "other versions raise an alert");
+        require(lastAlert.contains("DiamaneOS 2026121300\n  Vendor patch level: 2026-12-05 reported, this release has 2026-11-05"),
+                "the alert names the release and what differs");
+        succeed(phone, ivan);
+        require(emails(dispatcher, IVAN, MISMATCH, 2 * DAY) == 0, "the same mismatch raises no second alert");
+
+        phone.bootHash = PhoneFixture.sha256("release after the list");
+        phone.osPatchLevel++;
+        succeed(phone, ivan);
+        require(emails(dispatcher, IVAN, MISMATCH, 2 * DAY) == 0, "an unlisted release raises no alert");
+        require(column(phone, "failureTimeLast") == 0, "none of them counts as a failed check");
+    }
+
     private static final long DAY = 24L * 60 * 60 * 1000;
     private static final String FAILURE = "Devices provided invalid attestations";
     private static final String EXPIRY = "Devices failed to provide valid attestations";
+    private static final String MISMATCH = "Reported versions differ from the started release";
     private static final String CAROL = "carol@example.invalid";
+    private static final String IVAN = "ivan@example.invalid";
     private static String lastAlert;
 
     // A phone that keeps failing alerts once a day. Expiry alerts keep their rules.

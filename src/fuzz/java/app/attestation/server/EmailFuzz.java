@@ -35,6 +35,7 @@ public final class EmailFuzz {
             "MIME-Version", "Content-Type", "Content-Transfer-Encoding");
     private static final Set<String> SUBJECTS = Set.of("Devices provided invalid attestations",
             "Was the old phone reset?",
+            "Reported versions differ from the started release",
             "Devices failed to provide valid attestations within 48 hours");
     private static HttpHandler configuration;
     private static long aliceSession;

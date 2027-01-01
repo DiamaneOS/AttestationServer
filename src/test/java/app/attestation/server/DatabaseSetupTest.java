@@ -26,8 +26,8 @@ class DatabaseSetupTest {
     void freshAttestationDatabase() throws Exception {
         try (final SQLiteConnection conn = TestDatabases.attestation(dir)) {
             assertEquals(19, queryLong(conn, "PRAGMA user_version"));
-            assertEquals(List.of("Accounts", "Attestations", "Configuration", "Devices", "EmailAddresses", "Sessions",
-                    "sqlite_sequence"), queryStrings(conn, "SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name"));
+            assertEquals(List.of("Accounts", "Attestations", "Configuration", "Devices", "EmailAddresses", "ReleaseAlerts",
+                    "Sessions", "sqlite_sequence"), queryStrings(conn, "SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name"));
             assertEquals(List.of("Accounts_loginTime", "Attestations_fingerprint_id", "Devices_deletionTime",
                     "Devices_userId_verifiedTimeFirst", "Devices_userId_verifiedTimeLast_deletionTimeNull",
                     "Devices_verifiedTimeLast_deletionTimeNull", "Sessions_expiryTime", "Sessions_userId"),

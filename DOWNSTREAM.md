@@ -24,6 +24,13 @@ For a DiamaneOS phone the account page names the release that the phone started,
 
 No check depends on the list. A new release can reach phones before the server knows it, and its earlier checks get their release once it is listed. The hash covers what the bootloader verified at the start. A compromise of the running system doesn't change it.
 
+When a listed release's versions differ from the reported ones, the account's alert addresses get an email. The alert thread compares the stored checks, so no check waits for the list and a mistake in the list can't stop the other alerts.
+
+- A mismatch is alerted once. Another one, or one after a check that matched, is alerted again, at most once a day for each phone.
+- Correcting the list ends the alerts that it caused. Nothing has to be changed in the database.
+- An unlisted release, or a missing hash, raises no alert.
+- The table `ReleaseAlerts` holds the last check compared, the last mismatch alerted and the time until which the next alert waits. The schema version stays 19. An older server runs on the same database and ignores the table.
+
 `./add-release FP6-factory-NUMBER.zip HASH` adds a release. It reads the values from the signed images in the published factory image and compares the hash with the one from `adb shell getprop ro.boot.vbmeta.digest` on a phone with that release. Without `HASH` it only compares, so anyone can check the list.
 
 ## Account page and alerts

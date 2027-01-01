@@ -53,7 +53,7 @@ final class FuzzDb {
     }
 
     private static final String[] TABLES = {"Accounts", "EmailAddresses", "Sessions", "Devices", "Attestations",
-            "Configuration"};
+            "Configuration", "ReleaseAlerts"};
 
     // Keeps a copy of every table so each input starts from the same state.
     static void snapshot() throws Exception {

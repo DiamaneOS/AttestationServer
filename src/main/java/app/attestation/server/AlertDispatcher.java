@@ -3,7 +3,9 @@ package app.attestation.server;
 import app.attestation.server.sqlite.SQLiteConnection;
 import app.attestation.server.sqlite.SQLiteException;
 import app.attestation.server.sqlite.SQLiteStatement;
+import com.google.common.collect.ImmutableMap;
 import com.google.common.io.BaseEncoding;
+import jakarta.json.JsonObject;
 import jakarta.mail.Message;
 import jakarta.mail.MessagingException;
 import jakarta.mail.PasswordAuthentication;
@@ -25,6 +27,7 @@ class AlertDispatcher implements Runnable {
     private static final long WAIT_MS = 60 * 1000;
     private static final int TIMEOUT_MS = 30 * 1000;
     private static final long ALERT_THROTTLE_MS = 24 * 60 * 60 * 1000;
+    private static final long RELEASE_ALERT_RETRY_MS = 60 * 60 * 1000;
 
     // Split displayed fingerprint into groups of 4 characters
     private static final int FINGERPRINT_SPLIT_INTERVAL = 4;
@@ -102,6 +105,77 @@ class AlertDispatcher implements Runnable {
                 updateRetireSuggested.step();
                 updateRetireSuggested.reset();
             }
+        }
+    }
+
+    ImmutableMap<String, JsonObject> releases() {
+        return KnownReleases.RELEASES;
+    }
+
+    // One alert for each new mismatch between the started release and the reported versions, at most one per
+    // device in ALERT_THROTTLE_MS. Runs last and keeps its errors to itself, so the other alerts go out
+    // whatever happens to the release list, which is loaded here.
+    private void sendReleaseAlerts(final SQLiteConnection conn, final Session session, final String emailFrom,
+            final long now, final SQLiteStatement selectEmails) {
+        try {
+            final java.util.LinkedHashMap<Long, ArrayList<ReleaseAlerts.Phone>> accounts = new java.util.LinkedHashMap<>();
+            for (final ReleaseAlerts.Phone phone : ReleaseAlerts.compare(conn, releases(), now)) {
+                if (phone.mismatch == null) {
+                    ReleaseAlerts.store(conn, phone, phone.after, 0);
+                } else {
+                    accounts.computeIfAbsent(phone.userId, k -> new ArrayList<>()).add(phone);
+                }
+            }
+
+            for (final ArrayList<ReleaseAlerts.Phone> phones : accounts.values()) {
+                final StringBuilder devices = new StringBuilder();
+                for (final ReleaseAlerts.Phone phone : phones) {
+                    appendFingerprint(devices, phone.fingerprint);
+                    devices.append(phone.mismatch).append("\n");
+                }
+
+                final ArrayList<String> addresses = new ArrayList<>();
+                selectEmails.bind(1, phones.getFirst().userId);
+                while (selectEmails.step()) {
+                    addresses.add(selectEmails.columnString(0));
+                }
+                selectEmails.reset();
+
+                boolean sent = false;
+                for (final String address : addresses) {
+                    try {
+                        final Message message = new MimeMessage(session);
+                        message.setFrom(new InternetAddress(emailFrom, EMAIL_DISPLAY_NAME));
+                        message.setRecipients(Message.RecipientType.TO, InternetAddress.parse(address));
+                        message.setSubject("Reported versions differ from the started release");
+                        message.setText("This is an alert for the account '" + phones.getFirst().username + "'.\n\n" +
+                                "The following devices passed a check, but reported other versions than those of the release they started:\n\n" +
+                                devices +
+                                "The running system of such a device may be compromised. A mistake in this service's list of releases would look the same.\n\n" +
+                                "What to do:\n\n" +
+                                "1. Restart the device, then log in to https://" + AttestationServer.DOMAIN + "/ and look at its next check.\n" +
+                                "2. If the versions still differ, write to the address on https://" + AttestationServer.DOMAIN + "/contact and name the release.\n" +
+                                "3. To be on the safe side, even if they match again, back up the device, do a factory reset and pair it again.\n\n" +
+                                "This alert is not repeated while the device reports the same versions for the same release.\n\n" +
+                                "If you do not want to receive these alerts and cannot log in to the account,\nemail " +
+                                emailFrom + " from the address receiving the alerts.");
+                        send(message);
+                        sent = true;
+                    } catch (final MessagingException | UnsupportedEncodingException e) {
+                        logger.log(Level.WARNING, "email error", e);
+                        OperationalLog.report("alert email not sent", e);
+                    }
+                }
+
+                // Nothing else repeats this alert, so if no email went out it stays due and is tried again.
+                for (final ReleaseAlerts.Phone phone : phones) {
+                    ReleaseAlerts.store(conn, phone, sent ? phone.after : phone.before,
+                            now + (sent ? ALERT_THROTTLE_MS : RELEASE_ALERT_RETRY_MS));
+                }
+            }
+        } catch (final SQLiteException | RuntimeException | LinkageError e) {
+            logger.log(Level.WARNING, "release alerts not sent", e);
+            OperationalLog.report("release alerts not sent", e);
         }
     }
 
@@ -359,6 +433,7 @@ class AlertDispatcher implements Runnable {
             }
 
             sendRetireSuggestions(conn, session, emailFrom, now, selectEmails);
+            sendReleaseAlerts(conn, session, emailFrom, now, selectEmails);
         }
     }
 }
