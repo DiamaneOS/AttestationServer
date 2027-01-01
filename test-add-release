@@ -1,0 +1,190 @@
+#!/usr/bin/env python3
+"""Runs add-release on small made-up factory images and attestation records."""
+import hashlib
+import json
+import pathlib
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+import zipfile
+
+ROOT = pathlib.Path(__file__).resolve().parent
+KEY = b"verified boot key"
+KEY_HASH = hashlib.sha256(KEY).hexdigest().upper()
+CHAINED = ("boot", "vbmeta_system")
+LISTED = {"release": "2026010100", "osVersion": 160000, "osPatchLevel": 202512, "vendorPatchLevel": 20251205,
+          "verifiedBootHash": "AB" * 32}
+
+
+def descriptor(tag, body):
+    body += bytes(-len(body) % 8)
+    return struct.pack(">QQ", tag, len(body)) + body
+
+
+def build_property(name, value):
+    return descriptor(0, struct.pack(">QQ", len(name), len(value)) + name.encode() + b"\0" + value.encode() + b"\0")
+
+
+def chain(name):
+    return descriptor(4, struct.pack(">III", 1, len(name), len(KEY)) + bytes(64) + name.encode() + KEY)
+
+
+def vbmeta(*descriptors, key=KEY):
+    """The signature is left empty, as add-release doesn't check it."""
+    block = b"".join(descriptors)
+    header = bytearray(256)
+    header[:4] = b"AVB0"
+    header[12:28] = struct.pack(">QQ", 32, len(block) + len(key))
+    header[64:80] = struct.pack(">QQ", len(block), len(key))
+    header[96:112] = struct.pack(">QQ", 0, len(block))
+    return bytes(header) + bytes(32) + block + key
+
+
+def partition(data):
+    """A partition image with its vbmeta data behind the content and a footer at the end."""
+    footer = b"AVBf" + struct.pack(">IIQQQ", 1, 0, 4096, 4096, len(data))
+    return bytes(4096) + data + bytes(100) + footer.ljust(64, b"\0")
+
+
+def images(number="2026020200", **changes):
+    """The images of a release, with the named ones changed, or left out if None."""
+    fingerprint = f"DiamaneOS/FP6/FP6:17/ABC/{number}:user/release-keys"
+    parts = {
+        "vbmeta": vbmeta(*map(chain, CHAINED), build_property("com.android.build.vendor.fingerprint", fingerprint),
+                         build_property("com.android.build.vendor.security_patch", "2026-01-05")),
+        "boot": partition(vbmeta(build_property("com.android.build.boot.fingerprint", fingerprint))),
+        "vbmeta_system": vbmeta(build_property("com.android.build.system.os_version", "17"),
+                                build_property("com.android.build.system.security_patch", "2026-02-01")),
+    }
+    return {name: image for name, image in (parts | changes).items() if image is not None}
+
+
+def boot_hash(parts):
+    boot = parts["boot"][4096:-164]
+    return hashlib.sha256(parts["vbmeta"] + boot + parts["vbmeta_system"]).digest()
+
+
+def der(tag, *contents):
+    content = b"".join(contents)
+    if tag > 255:
+        number = tag - 256
+        tag = bytes([0xbf, 0x80 | number >> 7, number & 127])
+    else:
+        tag = bytes([tag])
+    size = len(content).to_bytes((len(content).bit_length() + 7) // 8, "big")
+    return tag + (bytes([len(content)]) if len(content) < 128 else bytes([0x80 | len(size)]) + size) + content
+
+
+def record(parts, os_version=170000, os_level=202602, vendor_level=20260105, locked=True, key=KEY, level=1, digest=None):
+    def number(tag, value):
+        return der(256 + tag, der(2, value.to_bytes(4, "big")))
+
+    root = der(0x30, der(4, hashlib.sha256(key).digest()), der(1, b"\xff" if locked else b"\0"), der(10, b"\1"),
+               der(4, boot_hash(parts) if digest is None else digest))
+    hardware = der(0x30, der(0xa1, der(0x31, der(2, b"\2"))), der(256 + 704, root), number(705, os_version),
+                   number(706, os_level), number(718, vendor_level), number(719, 20260101))
+    # the software part has other values, which mustn't count
+    software = der(0x30, number(705, 1), number(706, 1), number(718, 1))
+    return der(4, der(0x30, der(2, b"\1\x2c"), der(10, bytes([level])), der(2, b"\1\x2c"), der(10, bytes([level])),
+                      der(4, b"challenge"), der(4), software, hardware)).hex()
+
+
+class AddRelease(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = pathlib.Path(folder.name)
+        shutil.copy(ROOT / "add-release", self.folder)
+        resources = self.folder / "src/main/resources/app/attestation/server"
+        resources.mkdir(parents=True)
+        (resources / "diamaneos-trust.json").write_text(json.dumps({"devices": [{"verifiedBootKey": KEY_HASH}]}))
+        self.list = resources / "diamaneos-releases.json"
+        self.list.write_text(json.dumps([LISTED]))
+
+    def run_script(self, parts, *arguments, entries=()):
+        path = self.folder / "factory.zip"
+        with zipfile.ZipFile(path, "w") as archive:
+            for name, image in [*parts.items(), *entries]:
+                archive.writestr(f"{'other' if (name, image) in entries else 'FP6'}/{name}.img", image)
+        result = subprocess.run([sys.executable, self.folder / "add-release", path, *arguments],
+                                capture_output=True, text=True)
+        self.assertNotIn("Traceback", result.stderr)
+        return result
+
+    def refused(self, message, parts, *arguments, **options):
+        before = self.list.read_bytes()
+        result = self.run_script(parts, *arguments, **options)
+        self.assertEqual((1, message), (result.returncode, result.stderr.strip()))
+        self.assertEqual(before, self.list.read_bytes())
+
+    def test_add(self):
+        parts = images()
+        release = {"release": "2026020200", "osVersion": 170000, "osPatchLevel": 202602, "vendorPatchLevel": 20260105,
+                   "verifiedBootHash": boot_hash(parts).hex().upper()}
+        self.assertEqual(0, self.run_script(parts, record(parts)).returncode)
+        self.assertEqual([LISTED, release], json.loads(self.list.read_text()))
+
+        again = self.run_script(parts)
+        self.assertEqual(0, again.returncode)
+        self.assertIn("already listed with the same values", again.stdout)
+        self.list.write_text(json.dumps([release | {"vendorPatchLevel": 20260205}]))
+        self.refused("listed with other values", parts, record(parts))
+
+    def test_without_a_record(self):
+        self.refused("not listed, and only added with the record from a phone", images())
+
+    def test_record_of_another_phone(self):
+        parts = images()
+        for message, change in (
+                ("osVersion: the phone has 160000, the factory image 170000", {"os_version": 160000}),
+                ("osPatchLevel: the phone has 202601, the factory image 202602", {"os_level": 202601}),
+                ("vendorPatchLevel: the phone has 20260205, the factory image 20260105", {"vendor_level": 20260205}),
+                (f"verifiedBootHash: the phone has {'CD' * 32}, the factory image {boot_hash(parts).hex().upper()}",
+                 {"digest": b"\xcd" * 32}),
+                (f"verifiedBootHash: the phone has , the factory image {boot_hash(parts).hex().upper()}", {"digest": b""}),
+                ("the phone isn't locked", {"locked": False}),
+                ("the phone has another verified boot key", {"key": b"other"}),
+                ("the record isn't from secure hardware", {"level": 0})):
+            with self.subTest(message):
+                self.refused(message, parts, record(parts, **change))
+
+    def test_no_record(self):
+        parts = images()
+        whole = record(parts)
+        for text in ("", "text", whole[:-2], whole[2:], whole + "00", boot_hash(parts).hex(), der(4, der(0x30)).hex()):
+            with self.subTest(text[:20]):
+                self.refused("not an attestation record with the versions and the root of trust", parts, text)
+
+    def test_images(self):
+        fingerprint = "com.android.build.boot.fingerprint"
+        for message, parts in (
+                ("expected one vbmeta.img, found 0", images(vbmeta=None)),
+                ("expected one boot.img, found 0", images(boot=None)),
+                ("no vbmeta data in boot.img", images(boot=bytes(8192))),
+                ("no property com.android.build.system.security_patch", images(
+                    vbmeta_system=vbmeta(build_property("com.android.build.system.os_version", "17")))),
+                ("no property com.android.build.system.os_version", images(vbmeta_system=vbmeta())),
+                ("nested chain in boot", images(boot=vbmeta(chain("vbmeta_system")))),
+                ("not signed with a trusted verified boot key", images(boot=vbmeta(key=b"other"))),
+                ("not one release build", images(boot=images("2026020300")["boot"])),
+                ("not one release build", images("2026020200-test", boot=vbmeta())),
+                ("not one release build", images(vbmeta=vbmeta())),
+                ("not one release build", images(boot=vbmeta(build_property(fingerprint, "none"))))):
+            with self.subTest(message):
+                self.refused(message, parts)
+        self.refused("expected one vbmeta.img, found 2", images(), entries=[("vbmeta", vbmeta())])
+
+    def test_no_factory_image(self):
+        path = self.folder / "none.zip"
+        for content in (None, b"text"):
+            if content:
+                path.write_bytes(content)
+            result = subprocess.run([sys.executable, self.folder / "add-release", path], capture_output=True, text=True)
+            self.assertEqual(1, result.returncode)
+            self.assertNotIn("Traceback", result.stderr)
+
+
+unittest.main()

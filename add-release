@@ -1,12 +1,16 @@
 #!/usr/bin/env python3
 """Add a release to the list that names a phone's release from its verified boot hash.
 
-  ./add-release FP6-factory-NUMBER.zip [HASH]
+  ./add-release FP6-factory-NUMBER.zip [RECORD]
 
 Reads the signed vbmeta data in the factory image: the release number, the OS version and the OS and
-vendor patch levels are properties in it, and the verified boot hash is the SHA-256 of all of it. HASH
-is the output of "adb shell getprop ro.boot.vbmeta.digest" on a phone with this release, and has to be
-the same. Without it, and for a listed release, the list is only compared. Check the factory image's
+vendor patch levels are properties in it, and the verified boot hash is the SHA-256 of all of it.
+
+RECORD is from a key attested on a locked phone with this release: the attestation extension
+(1.3.6.1.4.1.11129.2.1.17) of the key's certificate, as Java's getExtensionValue returns it, in hex.
+Its hash and versions have to be the same. The certificate isn't checked, so use your own phone.
+
+Without RECORD, and for a listed release, the list is only compared. Check the factory image's
 signature first.
 """
 import hashlib
@@ -17,16 +21,20 @@ import struct
 import sys
 import zipfile
 
+# Where the attestation record has them, in the order of the list
+TAGS = {"osVersion": 705, "osPatchLevel": 706, "vendorPatchLevel": 718}
+ROOT_OF_TRUST = 704
+
 RESOURCES = pathlib.Path(__file__).resolve().parent / "src/main/resources/app/attestation/server"
 
 
-def vbmeta(image):
+def vbmeta(name, image):
     """The vbmeta data of a partition image, which a footer locates unless it is the whole image."""
     offset = 0
     if image[-64:-60] == b"AVBf":
         offset = struct.unpack(">Q", image[-44:-36])[0]
     if image[offset:offset + 4] != b"AVB0":
-        sys.exit("no vbmeta data")
+        sys.exit(f"no vbmeta data in {name}.img")
     authentication, auxiliary = struct.unpack(">QQ", image[offset + 12:offset + 28])
     return image[offset:offset + 256 + authentication + auxiliary]
 
@@ -55,10 +63,13 @@ def descriptors(data):
 
 
 def read_release(path):
+    """The release in a factory image and its verified boot key."""
     with zipfile.ZipFile(path) as archive:
         def image(name):
-            entry, = [n for n in archive.namelist() if n.split("/")[-1] == name + ".img"]
-            return vbmeta(archive.read(entry))
+            entries = [n for n in archive.namelist() if n.split("/")[-1] == name + ".img"]
+            if len(entries) != 1:
+                sys.exit(f"expected one {name}.img, found {len(entries)}")
+            return vbmeta(name, archive.read(entries[0]))
 
         main = image("vbmeta")
         chained, properties = descriptors(main)
@@ -75,31 +86,78 @@ def read_release(path):
     if len(keys) != 1 or not keys <= {device["verifiedBootKey"] for device in trust["devices"]}:
         sys.exit("not signed with a trusted verified boot key")
 
-    builds = {value.split("/", 4)[4] for name, value in properties.items() if name.endswith(".fingerprint")}
-    match = re.fullmatch(r"([0-9]{10}):user/release-keys", builds.pop())
-    if builds or not match:
+    builds = {value.split("/", 4)[-1] for name, value in properties.items() if name.endswith(".fingerprint")}
+    match = re.fullmatch(r"([0-9]{10}):user/release-keys", " ".join(builds))
+    if not match:
         sys.exit("not one release build")
 
-    def level(partition, digits):
-        return int(properties[f"com.android.build.{partition}.security_patch"].replace("-", "")[:digits])
+    def build_property(name):
+        if "com.android.build." + name not in properties:
+            sys.exit("no property com.android.build." + name)
+        return properties["com.android.build." + name]
 
-    version = (properties["com.android.build.system.os_version"].split(".") + ["0", "0"])[:3]
-    return {
+    version = (build_property("system.os_version").split(".") + ["0", "0"])[:3]
+    return keys.pop(), {
         "release": match[1],
         "osVersion": int("".join(part.zfill(2) for part in version)),
-        "osPatchLevel": level("system", 6),
-        "vendorPatchLevel": level("vendor", 8),
+        "osPatchLevel": int(build_property("system.security_patch").replace("-", "")[:6]),
+        "vendorPatchLevel": int(build_property("vendor.security_patch").replace("-", "")),
         "verifiedBootHash": hashlib.sha256(b"".join(parts)).hexdigest().upper(),
     }
+
+
+def elements(data):
+    """The DER elements in the data: their tag numbers and contents."""
+    while data:
+        tag, data = data[0] & 31, data[1:]
+        if tag == 31:
+            tag, more = 0, True
+            while more:
+                tag, more, data = tag << 7 | data[0] & 127, data[0] & 128, data[1:]
+        length, data = data[0], data[1:]
+        if length & 128:
+            size = length & 127
+            length, data = int.from_bytes(data[:size], "big"), data[size:]
+        if length > len(data):
+            raise ValueError("cut off")
+        yield tag, data[:length]
+        data = data[length:]
+
+
+def compare_phone(record, boot_key, release):
+    """Ends the script unless the record is from a locked phone with this release."""
+    try:
+        (_, extension), = elements(bytes.fromhex(record))
+        (_, description), = elements(extension)
+        fields = [content for _, content in elements(description)]
+        hardware = {tag: next(elements(content))[1] for tag, content in elements(fields[7])}
+        key, locked, _, boot_hash = [content for _, content in elements(hardware[ROOT_OF_TRUST])]
+        attested = {name: int.from_bytes(hardware[tag], "big") for name, tag in TAGS.items()}
+    except (ValueError, IndexError, KeyError, StopIteration):
+        sys.exit("not an attestation record with the versions and the root of trust")
+    attested["verifiedBootHash"] = boot_hash.hex().upper()
+    if fields[1] == b"\0":
+        sys.exit("the record isn't from secure hardware")
+    if key.hex().upper() != boot_key:
+        sys.exit("the phone has another verified boot key")
+    if locked == b"\0":
+        sys.exit("the phone isn't locked")
+    for name, value in attested.items():
+        if value != release[name]:
+            sys.exit(f"{name}: the phone has {value}, the factory image {release[name]}")
 
 
 def main():
     if len(sys.argv) not in (2, 3):
         sys.exit(__doc__)
-    release = read_release(sys.argv[1])
+    try:
+        boot_key, release = read_release(sys.argv[1])
+    except (OSError, zipfile.BadZipFile) as error:
+        sys.exit(str(error))
     print(json.dumps(release, indent=2))
-    if len(sys.argv) == 3 and sys.argv[2].strip().upper() != release["verifiedBootHash"]:
-        sys.exit("the phone has another verified boot hash")
+    if len(sys.argv) == 3:
+        compare_phone(sys.argv[2], boot_key, release)
+        print("the same on the phone")
 
     path = RESOURCES / "diamaneos-releases.json"
     releases = json.loads(path.read_text())
@@ -109,7 +167,7 @@ def main():
     if any(release[key] == other[key] for other in releases for key in ("release", "verifiedBootHash")):
         sys.exit("listed with other values")
     if len(sys.argv) != 3:
-        sys.exit("not listed, and only added with the hash from a phone")
+        sys.exit("not listed, and only added with the record from a phone")
     path.write_text(json.dumps(releases + [release], indent=2) + "\n")
     print("added")
 

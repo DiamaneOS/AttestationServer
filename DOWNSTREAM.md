@@ -31,7 +31,7 @@ When a listed release's versions differ from the reported ones, the account's al
 - An unlisted release, or a missing hash, raises no alert.
 - The table `ReleaseAlerts` holds the last check compared, the last mismatch alerted and the time until which the next alert waits. The schema version stays 19. An older server runs on the same database and ignores the table.
 
-`./add-release FP6-factory-NUMBER.zip HASH` adds a release. It reads the values from the signed images in the published factory image and compares the hash with the one from `adb shell getprop ro.boot.vbmeta.digest` on a phone with that release. Without `HASH` it only compares, so anyone can check the list.
+`./add-release FP6-factory-NUMBER.zip RECORD` adds a release. It reads the values from the signed images in the published factory image. `RECORD` is the attestation extension of a key attested on a locked phone with that release, in hex. The boot key, the hash and the three versions in it have to be the same, and it has to say that the phone is locked. Without `RECORD` the script only compares, so anyone can check the list. `./test-add-release` runs it on made-up images and records.
 
 ## Account page and alerts
 
