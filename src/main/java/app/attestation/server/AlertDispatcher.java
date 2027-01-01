@@ -34,6 +34,8 @@ class AlertDispatcher implements Runnable {
 
     private static final Logger logger = Logger.getLogger(AlertDispatcher.class.getName());
 
+    private final ReleaseAlerts releaseAlerts = new ReleaseAlerts();
+
     private record Account(long userId, String username, int alertDelay) {}
 
     private static void appendFingerprint(final StringBuilder builder, final byte[] fingerprint) {
@@ -124,9 +126,9 @@ class AlertDispatcher implements Runnable {
             }
 
             final java.util.LinkedHashMap<Long, ArrayList<ReleaseAlerts.Phone>> accounts = new java.util.LinkedHashMap<>();
-            for (final ReleaseAlerts.Phone phone : ReleaseAlerts.compare(conn, releases, now)) {
+            for (final ReleaseAlerts.Phone phone : releaseAlerts.compare(conn, releases, now)) {
                 if (phone.mismatch == null) {
-                    ReleaseAlerts.store(conn, phone, phone.after, 0);
+                    releaseAlerts.nothingToAlert(conn, phone);
                 } else {
                     accounts.computeIfAbsent(phone.userId, k -> new ArrayList<>()).add(phone);
                 }
@@ -166,7 +168,7 @@ class AlertDispatcher implements Runnable {
                                 emailFrom + " from the address receiving the alerts.");
                         send(message);
                         sent = true;
-                    } catch (final MessagingException | UnsupportedEncodingException e) {
+                    } catch (final MessagingException | UnsupportedEncodingException | RuntimeException e) {
                         logger.log(Level.WARNING, "email error", e);
                         OperationalLog.report("alert email not sent", e);
                     }
@@ -174,7 +176,7 @@ class AlertDispatcher implements Runnable {
 
                 // Nothing else repeats this alert, so if no email went out it stays due and is tried again.
                 for (final ReleaseAlerts.Phone phone : phones) {
-                    ReleaseAlerts.store(conn, phone, sent ? phone.after : phone.before,
+                    releaseAlerts.alerted(conn, phone, sent ? phone.after : phone.before,
                             now + (sent ? ALERT_THROTTLE_MS : RELEASE_ALERT_RETRY_MS));
                 }
             }

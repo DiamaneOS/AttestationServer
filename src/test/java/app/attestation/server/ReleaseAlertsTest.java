@@ -50,12 +50,18 @@ class ReleaseAlertsTest {
     private long now = 1_798_000_000_000L;
     private final List<Message> sent = new ArrayList<>();
     private MessagingException mailFailure;
+    private String brokenAddress;
     private Supplier<ImmutableMap<String, JsonObject>> releases = () -> list(A_LEVEL, B_LEVEL);
-    private final AlertDispatcher dispatcher = new AlertDispatcher() {
+    private AlertDispatcher dispatcher = new TestDispatcher();
+
+    private class TestDispatcher extends AlertDispatcher {
         @Override
         void send(final Message message) throws MessagingException {
             if (mailFailure != null) {
                 throw mailFailure;
+            }
+            if (message.getAllRecipients()[0].toString().equals(brokenAddress)) {
+                throw new IllegalStateException();
             }
             sent.add(message);
         }
@@ -64,7 +70,7 @@ class ReleaseAlertsTest {
         ImmutableMap<String, JsonObject> releases() {
             return releases.get();
         }
-    };
+    }
 
     @BeforeEach
     void open() throws Exception {
@@ -454,6 +460,146 @@ class ReleaseAlertsTest {
         assertEquals(ALICE, alerts());
         now += DAY;
         assertEquals(NONE, alerts());
+    }
+
+    @Test
+    void anErrorAtOneAddressDoesNotRepeatTheOthers() throws Exception {
+        phone(1, account("Alice", "alice@example.com", "alice@example.org"));
+        phone(2, account("Bob", "bob@example.com"));
+        check(1, A, OTHER_LEVEL);
+        check(2, A, OTHER_LEVEL);
+        brokenAddress = "alice@example.org";
+        assertEquals(List.of("alice@example.com", "bob@example.com"), alerts());
+        for (int round = 0; round < 5; round++) {
+            assertEquals(NONE, alerts());
+        }
+        now += DAY;
+        assertEquals(NONE, alerts());
+    }
+
+    @Test
+    void anErrorAtEveryAddressIsTriedAgainAfterAnHour() throws Exception {
+        phone(1, account("Alice", "alice@example.com"));
+        phone(2, account("Bob", "bob@example.com"));
+        check(1, A, OTHER_LEVEL);
+        check(2, A, OTHER_LEVEL);
+        brokenAddress = "alice@example.com";
+        assertEquals(List.of("bob@example.com"), alerts());
+        brokenAddress = null;
+        assertEquals(NONE, alerts());
+        now += HOUR;
+        assertEquals(ALICE, alerts());
+    }
+
+    private static final String STORE_FAILS = """
+            CREATE TRIGGER StoreFails BEFORE INSERT ON ReleaseAlerts
+            BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END""";
+
+    private void restartServer() {
+        dispatcher = new TestDispatcher();
+    }
+
+    @Test
+    void anAlertThatCannotBeStoredIsSentOnce() throws Exception {
+        phone(1, account("Alice", "alice@example.com"));
+        check(1, A, OTHER_LEVEL);
+        conn.exec(STORE_FAILS);
+        assertEquals(ALICE, alerts());
+        final long alerted = now;
+        for (int round = 0; round < 5; round++) {
+            assertEquals(NONE, alerts());
+        }
+        assertEquals(0, queryLong(conn, "SELECT count(*) FROM ReleaseAlerts"));
+
+        // stored as it was sent, so it also holds for a server started later
+        conn.exec("DROP TRIGGER StoreFails");
+        assertEquals(NONE, alerts());
+        assertEquals(alerted + DAY, queryLong(conn, "SELECT heldUntil FROM ReleaseAlerts"));
+        restartServer();
+        now += DAY;
+        check(1, A, OTHER_LEVEL);
+        assertEquals(NONE, alerts());
+    }
+
+    @Test
+    void anAlertDuringALockIsSentOnce() throws Exception {
+        phone(1, account("Alice", "alice@example.com"));
+        check(1, A, OTHER_LEVEL);
+        conn.exec("PRAGMA busy_timeout = 1");
+        try (final SQLiteConnection other = AttestationServer.open(dir.resolve("attestation.db").toFile())) {
+            other.exec("BEGIN IMMEDIATE");
+            assertEquals(ALICE, alerts());
+            for (int round = 0; round < 5; round++) {
+                assertEquals(NONE, alerts());
+            }
+            other.exec("ROLLBACK");
+        }
+        assertEquals(NONE, alerts());
+        assertEquals(1, queryLong(conn, "SELECT count(*) FROM ReleaseAlerts WHERE alerted IS NOT NULL"));
+    }
+
+    @Test
+    void otherMismatchesAreAlertedWhileNothingCanBeStored() throws Exception {
+        final long alice = account("Alice", "alice@example.com");
+        phone(1, alice);
+        phone(2, account("Bob", "bob@example.com"));
+        phone(3, alice);
+        check(1, A, OTHER_LEVEL);
+        conn.exec(STORE_FAILS);
+        assertEquals(ALICE, alerts());
+
+        // another phone, next to one with nothing to alert
+        check(2, A, OTHER_LEVEL);
+        check(3, A, A_LEVEL);
+        assertEquals(List.of("bob@example.com"), alerts());
+        assertEquals(NONE, alerts());
+
+        // the same phone: the same again, then another mismatch, which waits for its day as always
+        check(1, A, OTHER_LEVEL);
+        check(1, A, OTHER_LEVEL + 100);
+        check(1, A, A_LEVEL);
+        check(3, A, A_LEVEL);
+        assertEquals(NONE, alerts());
+        now += DAY;
+        assertEquals(ALICE, alerts());
+        assertTrue(text().contains("2026-10-05 reported") && !text().contains("* 0303-"), text());
+        assertEquals(NONE, alerts());
+
+        // the last check was a good one, so the same mismatch is a new one
+        now += DAY;
+        assertEquals(NONE, alerts());
+        check(1, A, OTHER_LEVEL + 100);
+        assertEquals(ALICE, alerts());
+    }
+
+    @Test
+    void aFailedMailThatCannotBeStoredWaitsAnHour() throws Exception {
+        phone(1, account("Alice", "alice@example.com"));
+        check(1, A, OTHER_LEVEL);
+        conn.exec(STORE_FAILS);
+        mailFailure = new MessagingException("unavailable");
+        assertEquals(NONE, alerts());
+        mailFailure = null;
+        assertEquals(NONE, alerts());
+        now += HOUR;
+        assertEquals(ALICE, alerts());
+        assertEquals(NONE, alerts());
+    }
+
+    @Test
+    void aStoredAlertIsForgotten() throws Exception {
+        phone(1, account("Alice", "alice@example.com"));
+        check(1, A, OTHER_LEVEL);
+        conn.exec(STORE_FAILS);
+        assertEquals(ALICE, alerts());
+        conn.exec("DROP TRIGGER StoreFails");
+        assertEquals(NONE, alerts());
+
+        // only the table counts again
+        conn.exec("DELETE FROM ReleaseAlerts");
+        assertEquals(ALICE, alerts());
+        conn.exec("DELETE FROM ReleaseAlerts");
+        assertEquals(ALICE, alerts());
     }
 
     @Test
