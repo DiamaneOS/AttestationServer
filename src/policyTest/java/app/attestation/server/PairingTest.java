@@ -564,7 +564,6 @@ public final class PairingTest {
         phone.bootHash = BaseEncoding.base16().decode("03ECAA3AB78ACB455ED928636450F4427D7AD995698E4597AAD7903052D3CE97");
         phone.osPatchLevel = 202612;
         phone.vendorPatchLevel = 20261105;
-        phone.bootPatchLevel = 20261205;
         phone.challenge = challenge();
         verify(phone.message(), userId, false);
         return phone;

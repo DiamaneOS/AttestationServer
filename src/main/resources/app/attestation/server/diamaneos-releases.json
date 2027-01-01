@@ -4,7 +4,6 @@
     "osVersion": 170000,
     "osPatchLevel": 202610,
     "vendorPatchLevel": 20260905,
-    "bootPatchLevel": 20261005,
     "verifiedBootHash": "E60F8F57B30E1010304122C1347A2C2452F9B103AA28D1ACC19E618A9AD233AF"
   },
   {
@@ -12,7 +11,6 @@
     "osVersion": 170000,
     "osPatchLevel": 202610,
     "vendorPatchLevel": 20260905,
-    "bootPatchLevel": 20261005,
     "verifiedBootHash": "5D02ED9CEEF655706E5D410A908E5A2ED9B75EC4D7E3576EDA563705ADB02269"
   },
   {
@@ -20,7 +18,6 @@
     "osVersion": 170000,
     "osPatchLevel": 202610,
     "vendorPatchLevel": 20260905,
-    "bootPatchLevel": 20261005,
     "verifiedBootHash": "DD902A906F431C83B6C7EB4AF7D542C448A5338327CA425FC5D08CAA508029E6"
   },
   {
@@ -28,7 +25,6 @@
     "osVersion": 170000,
     "osPatchLevel": 202611,
     "vendorPatchLevel": 20261005,
-    "bootPatchLevel": 20261101,
     "verifiedBootHash": "7EDC3A8A8E418F8CC4D955823849DB7B70D2A454AEAC0125578B398C1AFA8844"
   },
   {
@@ -36,7 +32,6 @@
     "osVersion": 170000,
     "osPatchLevel": 202611,
     "vendorPatchLevel": 20261005,
-    "bootPatchLevel": 20261101,
     "verifiedBootHash": "9EE96CF3906A82588E24E8395EC470A960917157DF0E9825073F71928E69CEA1"
   },
   {
@@ -44,7 +39,6 @@
     "osVersion": 170000,
     "osPatchLevel": 202612,
     "vendorPatchLevel": 20261105,
-    "bootPatchLevel": 20261205,
     "verifiedBootHash": "94FAA07BC0EDE0D1836EB3DE925299E979855428D4541353357CC5A91CE417C6"
   },
   {
@@ -52,7 +46,6 @@
     "osVersion": 170000,
     "osPatchLevel": 202612,
     "vendorPatchLevel": 20261105,
-    "bootPatchLevel": 20261205,
     "verifiedBootHash": "03ECAA3AB78ACB455ED928636450F4427D7AD995698E4597AAD7903052D3CE97"
   },
   {
@@ -60,7 +53,6 @@
     "osVersion": 170000,
     "osPatchLevel": 202612,
     "vendorPatchLevel": 20261205,
-    "bootPatchLevel": 20261205,
     "verifiedBootHash": "9D73A9E08C06B33B9D9DEAB7BF418CE773A6819475CA41EC266CD7660B6217F8"
   }
 ]

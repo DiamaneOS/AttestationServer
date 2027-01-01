@@ -25,8 +25,8 @@ import java.util.regex.Pattern;
 final class KnownReleases {
     private static final Pattern RELEASE = Pattern.compile("[0-9]{10}");
     private static final Pattern HASH = Pattern.compile("[0-9A-F]{64}");
-    static final List<String> VALUES =
-            List.of("osVersion", "osPatchLevel", "vendorPatchLevel", "bootPatchLevel");
+    // Without the boot patch level, which a factory image doesn't give with certainty
+    static final List<String> VALUES = List.of("osVersion", "osPatchLevel", "vendorPatchLevel");
 
     // by verified boot hash
     static final ImmutableMap<String, JsonObject> RELEASES = load();

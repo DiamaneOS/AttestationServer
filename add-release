@@ -3,10 +3,11 @@
 
   ./add-release FP6-factory-NUMBER.zip [HASH]
 
-Reads the signed vbmeta data in the factory image: the release number, the OS version and the patch
-levels are properties in it, and the verified boot hash is the SHA-256 of all of it. HASH is the output
-of "adb shell getprop ro.boot.vbmeta.digest" on a phone with this release, and has to be the same.
-Without it, and for a listed release, the list is only compared. Check the factory image's signature first.
+Reads the signed vbmeta data in the factory image: the release number, the OS version and the OS and
+vendor patch levels are properties in it, and the verified boot hash is the SHA-256 of all of it. HASH
+is the output of "adb shell getprop ro.boot.vbmeta.digest" on a phone with this release, and has to be
+the same. Without it, and for a listed release, the list is only compared. Check the factory image's
+signature first.
 """
 import hashlib
 import json
@@ -88,7 +89,6 @@ def read_release(path):
         "osVersion": int("".join(part.zfill(2) for part in version)),
         "osPatchLevel": level("system", 6),
         "vendorPatchLevel": level("vendor", 8),
-        "bootPatchLevel": level("init_boot", 8),  # as the Fairphone 6's bootloader, not the boot partition's
         "verifiedBootHash": hashlib.sha256(b"".join(parts)).hexdigest().upper(),
     }
 

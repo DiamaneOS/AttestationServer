@@ -81,7 +81,7 @@ class ReleaseAlertsTest {
     private static ImmutableMap<String, JsonObject> list(final int levelOfA, final int levelOfB) {
         final String release = """
                 {"release": "%s", "osVersion": 170000, "osPatchLevel": 202612, "vendorPatchLevel": %d,
-                "bootPatchLevel": 20261205, "verifiedBootHash": "%s"}""";
+                "verifiedBootHash": "%s"}""";
         return KnownReleases.parse(("[" + release.formatted("2026120100", levelOfA, hex(A)) + "," +
                 release.formatted("2026122000", levelOfB, hex(B)) + "]").getBytes(StandardCharsets.UTF_8));
     }
@@ -112,7 +112,7 @@ class ReleaseAlertsTest {
         now += MINUTE;
         insert(conn, "Attestations", with(attestation(bytes(fingerprint), now), "verifiedBootHash", hash,
                 "osVersion", 170_000, "osPatchLevel", 202_612, "vendorPatchLevel", vendorPatchLevel,
-                "bootPatchLevel", 20_261_205));
+                "bootPatchLevel", 20_260_101));
         conn.exec("UPDATE Devices SET verifiedTimeLast = " + now);
     }
 
@@ -179,13 +179,12 @@ class ReleaseAlertsTest {
     void everyDifferentVersionIsNamed() throws Exception {
         phone(1, account("Alice", "alice@example.com"));
         insert(conn, "Attestations", with(attestation(bytes(1), now), "verifiedBootHash", bytes(A),
-                "osVersion", 160_102, "osPatchLevel", 202_611, "vendorPatchLevel", null, "bootPatchLevel", 7));
+                "osVersion", 160_102, "osPatchLevel", 202_611, "vendorPatchLevel", null));
 
         assertEquals(ALICE, alerts());
         assertEquals(List.of("  OS version: 16.1.2 reported, this release has 17.0.0",
                 "  OS patch level: 2026-11 reported, this release has 2026-12",
-                "  Vendor patch level: none reported, this release has 2026-11-05",
-                "  Boot patch level: 7 reported, this release has 2026-12-05"),
+                "  Vendor patch level: none reported, this release has 2026-11-05"),
                 text().lines().filter(line -> line.contains(" reported, ")).toList());
     }
 

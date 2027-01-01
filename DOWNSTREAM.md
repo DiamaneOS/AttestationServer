@@ -20,7 +20,7 @@ The database schema has version 19. Beyond upstream's version 16 it has the Grap
 
 ## Started release
 
-For a DiamaneOS phone the account page names the release that the phone started, for the latest check and for each one in the history. It looks up the verified boot hash in `src/main/resources/app/attestation/server/diamaneos-releases.json` and compares that release's OS version and patch levels with the reported ones. The page says when they differ, when the hash isn't listed and when the phone reported none.
+For a DiamaneOS phone the account page names the release that the phone started, for the latest check and for each one in the history. It looks up the verified boot hash in `src/main/resources/app/attestation/server/diamaneos-releases.json` and compares that release's OS version, OS patch level and vendor patch level with the reported ones. The boot patch level isn't compared, since a factory image doesn't give it with certainty. The page says when they differ, when the hash isn't listed and when the phone reported none.
 
 No check depends on the list. A new release can reach phones before the server knows it, and its earlier checks get their release once it is listed. The hash covers what the bootloader verified at the start. A compromise of the running system doesn't change it.
 

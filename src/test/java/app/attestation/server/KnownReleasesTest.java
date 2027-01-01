@@ -56,13 +56,14 @@ class KnownReleasesTest {
     }
 
     // One check with these values, as the page gets it: the device and its history have to agree.
+    // The boot patch level is none of the release's and changes nothing.
     private JsonObject started(final byte[] key, final byte[] hash, final int vendorPatchLevel) throws Exception {
         insert(conn, "Devices", with(device(FINGERPRINT, user, 3_000), "pinnedVerifiedBootKey", key,
                 "verifiedBootHash", hash, "pinnedOsVersion", 170_000, "pinnedOsPatchLevel", 202_612,
-                "pinnedVendorPatchLevel", vendorPatchLevel, "pinnedBootPatchLevel", 20_261_205));
+                "pinnedVendorPatchLevel", vendorPatchLevel, "pinnedBootPatchLevel", 20_260_101));
         insert(conn, "Attestations", with(attestation(FINGERPRINT, 3_000), "verifiedBootHash", hash,
                 "osVersion", 170_000, "osPatchLevel", 202_612, "vendorPatchLevel", vendorPatchLevel,
-                "bootPatchLevel", 20_261_205));
+                "bootPatchLevel", 20_260_101));
         final JsonArray devices = AttestationServer.getDevicesJson(conn, user);
         final JsonArray history = AttestationServer.getAttestationHistoryJson(conn,
                 BaseEncoding.base16().encode(FINGERPRINT), user, Long.MAX_VALUE);
@@ -133,11 +134,11 @@ class KnownReleasesTest {
     @Test
     void refusedLists() {
         final String release = "{\"release\": \"2026121300\", \"osVersion\": 170000, \"osPatchLevel\": 202612, "
-                + "\"vendorPatchLevel\": 20261105, \"bootPatchLevel\": 20261205, \"verifiedBootHash\": \"" + HASH + "\"}";
+                + "\"vendorPatchLevel\": 20261105, \"verifiedBootHash\": \"" + HASH + "\"}";
         assertEquals(1, parse("[" + release + "]"));
         for (final String invalid : List.of("[" + release + "," + release + "]",
                 "[" + release.replace(HASH, HASH.toLowerCase()) + "]", "[" + release.replace("2026121300", "") + "]",
-                "[" + release.replace("bootPatchLevel", "patchLevel") + "]",
+                "[" + release.replace("vendorPatchLevel", "patchLevel") + "]",
                 "[" + release.replace("202612,", "\"202612\",") + "]", "[" + release, "{}")) {
             assertThrows(RuntimeException.class, () -> parse(invalid), invalid);
         }

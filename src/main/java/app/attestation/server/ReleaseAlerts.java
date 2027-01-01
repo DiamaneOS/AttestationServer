@@ -63,7 +63,7 @@ final class ReleaseAlerts {
         try (final SQLiteStatement select = conn.prepare("""
                 SELECT Devices.fingerprint, Devices.userId, username, hex(pinnedVerifiedBootKey), pinnedSecurityLevel,
                     coalesce(checkedId, Attestations.id - 1), alerted, Attestations.id, time,
-                    hex(Attestations.verifiedBootHash), osVersion, osPatchLevel, vendorPatchLevel, bootPatchLevel
+                    hex(Attestations.verifiedBootHash), osVersion, osPatchLevel, vendorPatchLevel
                 FROM Devices
                 INNER JOIN Accounts ON Accounts.userId = Devices.userId
                 LEFT JOIN ReleaseAlerts ON ReleaseAlerts.fingerprint = Devices.fingerprint
@@ -133,8 +133,7 @@ final class ReleaseAlerts {
             final String name = switch (value) {
                 case "osVersion" -> "OS version";
                 case "osPatchLevel" -> "OS patch level";
-                case "vendorPatchLevel" -> "Vendor patch level";
-                default -> "Boot patch level";
+                default -> "Vendor patch level";
             };
             text.append("  ").append(name).append(": ").append(format(value, reported.get(value)))
                     .append(" reported, this release has ").append(format(value, expected.getInt(value))).append("\n");

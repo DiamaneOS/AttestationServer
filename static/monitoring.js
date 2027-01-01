@@ -264,8 +264,7 @@ function appendStartedRelease(parent, started) {
         const expected = [
             ["OS version", started.expected.osVersion, formatOsVersion],
             ["OS patch level", started.expected.osPatchLevel, formatPatchLevel],
-            ["vendor patch level", started.expected.vendorPatchLevel, formatPatchLevel],
-            ["boot patch level", started.expected.bootPatchLevel, formatPatchLevel]
+            ["vendor patch level", started.expected.vendorPatchLevel, formatPatchLevel]
         ].filter(([, value]) => value !== undefined).map(([name, value, format]) => `${name} ${format(value)}`);
         parent.appendChild(create("strong", `Started release: DiamaneOS ${started.release}, but the phone reports ` +
             `other versions. This release has ${expected.join(", ")}. The running system may be compromised.`));
