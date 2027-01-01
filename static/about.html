@@ -59,10 +59,16 @@
                     <li>The bootloader is locked, and the phone started only software signed with
                     <a href="https://diamaneos.de/documentation/keys/#verified-boot-key"
                     rel="noreferrer">DiamaneOS's key</a>.</li>
-                    <li>The OS version and security patch levels, which must never go back between
-                    two checks.</li>
+                    <li>Exactly which build the phone started.</li>
                     <li>It's the same phone as at the first pairing.</li>
                 </ul>
+
+                <p>For a DiamaneOS phone, this service derives the release and its patch levels from
+                that build and compares them with the OS version and patch levels in the check. The
+                account page shows when they differ. A release that isn't in the service's list yet
+                is shown as not listed, and the check still passes.</p>
+
+                <p>The OS version and patch levels must never go back between two checks.</p>
 
                 <p>The system adds what it knows itself, for example whether a screen lock is set,
                 biometrics are enrolled, USB debugging is on, or accessibility services and device
@@ -78,9 +84,9 @@
                 each other's QR codes. The result isn't sent to this service.</p>
 
                 <p><strong>With this service:</strong> the phone sends a check on a schedule. You can
-                get an email when a check fails or doesn't arrive in time. This needs an account, but
-                no email address if you don't want alerts. The <a
-                href="/privacy-policy">privacy policy</a> lists what is stored.</p>
+                get an email when a check fails, doesn't arrive in time or has other versions than the
+                started release. This needs an account, but no email address if you don't want alerts.
+                The <a href="/privacy-policy">privacy policy</a> lists what is stored.</p>
 
                 <p>The <a href="/tutorial">tutorial</a> explains the setup.</p>
             </section>
@@ -104,7 +110,8 @@
                 <ul>
                     <li>It doesn't prove that the phone has no malicious app or security flaw.</li>
                     <li>Someone who takes over the running system could falsify what the system
-                    reports, but not what the secure hardware signs.</li>
+                    reports, but not the lock state, the boot key or the started build. These don't
+                    change either, so they don't show that the system was taken over.</li>
                     <li>It relies on the phone's secure hardware and firmware. If those were broken,
                     the evidence could be forged.</li>
                 </ul>
